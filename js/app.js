@@ -2,7 +2,7 @@
 (function () {
   'use strict';
   const $ = (id) => document.getElementById(id);
-  const VERSION = 'v9';
+  const VERSION = 'v10';
   // En iPad/iPhone el lienzo es más pequeño (menos memoria y menos tirones); en ordenador, a máxima calidad.
   const IOS = /iPad|iPhone|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1) || /[?&]ios=1/.test(location.search);
   const DW = LineArt.DW, DH = LineArt.DH, S = IOS ? 1.5 : 2, CW = Math.round(DW * S), CH = Math.round(DH * S);
@@ -821,11 +821,10 @@
       if (!st.penAuto) { st.penAuto = true; if (!st.pen) { st.pen = true; applySettings(); toast('Apple Pencil detectado: el dedo ahora solo mueve y hace zoom. Lo puedes cambiar en Ajustes.'); } saveSettings(); }
       [...pointers.entries()].forEach(([id, r]) => { if (r.pointerType !== 'pen') pointers.delete(id); });
       resetGestures();
-    } else if (e.pointerType === 'touch' && (penActive || now - penUpAt < 350 || palmLike(e))) {
+    } else if (e.pointerType === 'touch' && (penActive || now - penUpAt < 350)) {
       return; // palma apoyada mientras se dibuja
     }
     // con el lápiz en uso, un solo dedo no hace nada (es la mano que descansa); dos dedos siguen sirviendo para zoom y mover
-    if (e.pointerType === 'touch' && st.pen && now - penSeenAt < 1500 && touches().length === 0) { e.preventDefault(); return; }
     pointers.set(e.pointerId, { clientX: e.clientX, clientY: e.clientY, pointerType: e.pointerType, t: now, moved: 0 });
     try { viewport.setPointerCapture(e.pointerId); } catch (err) { /* nada */ }
     if (e.pointerType === 'touch' && touches().length >= 2) {
@@ -836,6 +835,7 @@
     if (pointers.size > 1 && e.pointerType !== 'pen') return;
     twoTap = null;
     const panWanted = e.button === 1 || e.button === 2 || spaceDown || (e.pointerType === 'touch' && st.pen);
+    if (panWanted && e.pointerType === 'touch' && now - penSeenAt < 1500) { mode = 'ignore'; return; } // un dedo suelto justo después del lápiz es la mano; con dos dedos sí hay zoom
     if (panWanted) { pan = { x: e.clientX, y: e.clientY, tx: view.tx, ty: view.ty }; mode = 'pan'; return; }
     const pt = toCanvas(e), p = pressureOf(e);
     if (tool === 'pick') { mode = 'pick'; doPick(pt); return; }
