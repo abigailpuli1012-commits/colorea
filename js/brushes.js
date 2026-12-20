@@ -11,21 +11,25 @@
       const labels = new Int32Array(N);
       const stack = new Int32Array(N);
       let cur = 0;
+      const boxes = [0, 0, 0, 0, 0]; // por región: x0, y0, x1, y1 (para no recorrer toda la imagen al pintar)
       for (let i = 0; i < N; i++) {
         if (wall[i] || labels[i]) continue;
         cur++;
         let sp = 0; stack[sp++] = i; labels[i] = cur;
+        let bx0 = W, by0 = H, bx1 = 0, by1 = 0;
         while (sp) {
           const p = stack[--sp];
-          const x = p % W;
+          const x = p % W, yy = (p - x) / W;
+          if (x < bx0) bx0 = x; if (x > bx1) bx1 = x; if (yy < by0) by0 = yy; if (yy > by1) by1 = yy;
           let q;
           if (x > 0) { q = p - 1; if (!wall[q] && !labels[q]) { labels[q] = cur; stack[sp++] = q; } }
           if (x < W - 1) { q = p + 1; if (!wall[q] && !labels[q]) { labels[q] = cur; stack[sp++] = q; } }
           if (p >= W) { q = p - W; if (!wall[q] && !labels[q]) { labels[q] = cur; stack[sp++] = q; } }
           if (p < N - W) { q = p + W; if (!wall[q] && !labels[q]) { labels[q] = cur; stack[sp++] = q; } }
         }
+        boxes.push(bx0, by0, bx1, by1);
       }
-      return { labels, wall, W, H, count: cur };
+      return { labels, wall, W, H, count: cur, boxes };
     },
     labelAt(reg, x, y) {
       x = Math.round(x); y = Math.round(y);
@@ -47,17 +51,24 @@
     // Máscara (alpha) de una región, dilatada 1px sobre las líneas. Escribe en `canvas` y devuelve su caja.
     maskCanvas(reg, label, canvas) {
       const { labels, wall, W, H } = reg;
+      // misma región que la última vez en este lienzo: ya está dibujada (el trazo siguiente empieza al instante)
+      if (canvas._reg === reg && canvas._label === label && canvas._box && canvas.width === W) return canvas._box;
       if (canvas.width !== W) canvas.width = W;
       if (canvas.height !== H) canvas.height = H;
       const ctx = canvas.getContext('2d');
-      if (!Regions._id || Regions._id.width !== W || Regions._id.height !== H) Regions._id = ctx.createImageData(W, H);
+      ctx.clearRect(0, 0, W, H);
+      // solo se recorre la caja de la región (+1 px por la dilatación), no los 4,6 millones de píxeles
+      const bb = reg.boxes ? reg.boxes.slice(label * 4 + 1, label * 4 + 5) : [0, 0, W - 1, H - 1];
+      const rx0 = Math.max(0, bb[0] - 1), ry0 = Math.max(0, bb[1] - 1), rx1 = Math.min(W - 1, bb[2] + 1), ry1 = Math.min(H - 1, bb[3] + 1);
+      const bw = rx1 - rx0 + 1, bh = ry1 - ry0 + 1;
+      if (!Regions._id || Regions._id.width !== bw || Regions._id.height !== bh) Regions._id = ctx.createImageData(bw, bh);
       else Regions._id.data.fill(0);
       const id = Regions._id;
       const o = id.data;
       let x0 = W, y0 = H, x1 = 0, y1 = 0;
-      for (let y = 0; y < H; y++) {
+      for (let y = ry0; y <= ry1; y++) {
         const row = y * W;
-        for (let x = 0; x < W; x++) {
+        for (let x = rx0; x <= rx1; x++) {
           const i = row + x;
           let on = labels[i] === label;
           if (!on && wall[i]) {
@@ -67,13 +78,15 @@
               (x > 0 && y < H - 1 && labels[i + W - 1] === label) || (x < W - 1 && y < H - 1 && labels[i + W + 1] === label);
           }
           if (on) {
-            o[i * 4 + 3] = 255;
+            o[((y - ry0) * bw + (x - rx0)) * 4 + 3] = 255;
             if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y;
           }
         }
       }
-      ctx.putImageData(id, 0, 0);
-      return { x0, y0, x1, y1 };
+      ctx.putImageData(id, rx0, ry0);
+      const box = { x0, y0, x1, y1 };
+      canvas._reg = reg; canvas._label = label; canvas._box = box;
+      return box;
     },
     // Máscara de una región solo dentro de un rectángulo (para el modo avanzado).
     maskCrop(reg, label, rx, ry, w, h, canvas) {

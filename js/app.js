@@ -85,7 +85,7 @@
 
   /* ====================== GALERÍA ====================== */
   const grid = $('grid'), sentinel = $('sentinel'), home = $('home');
-  const feed = { filter: 'all', n: 0, queue: [], busy: false, max: 400 };
+  const feed = { filter: 'all', n: 0, queue: [], busy: false, max: 120 }; // tope: cada tarjeta es un lienzo en memoria y 400 hacían que la tablet se colgara
 
   function buildChips() {
     const wrap = $('chips'); wrap.innerHTML = '';
@@ -119,7 +119,7 @@
       const it = feed.queue.shift();
       await nextFrame();
       try {
-        const c = LineArt.generate(it.kind, it.seed, 520);
+        const c = LineArt.generate(it.kind, it.seed, 400);
         c.setAttribute('aria-hidden', 'true');
         it.card.insertBefore(c, it.card.firstChild); it.card.classList.remove('skeleton');
       } catch (e) { it.card.remove(); }
@@ -277,8 +277,9 @@
     ns = clamp(ns, view.fit * 0.5, 10);
     view.tx = cx - (cx - view.tx) * (ns / view.s); view.ty = cy - (cy - view.ty) * (ns / view.s); view.s = ns; view.touched = true; clampView(); applyView();
   }
+  let vrect = null; window.addEventListener('resize', () => { vrect = null; });
   function toCanvas(e) {
-    const r = viewport.getBoundingClientRect();
+    const r = vrect || (vrect = viewport.getBoundingClientRect()); // sin recalcular el layout en cada punto del lápiz
     return { x: ((e.clientX - r.left - view.tx) / view.s) * S, y: ((e.clientY - r.top - view.ty) / view.s) * S };
   }
   window.addEventListener('resize', () => { if (!editor.classList.contains('hidden')) { if (!view.touched) fitView(); else { clampView(); applyView(); } layoutSliders(); renderSwatches(); } });
@@ -559,22 +560,24 @@
 
   function syncAll() { setTool('brush'); setColor(st.color); layoutSliders(); syncHistory(); renderSwatches(); }
 
-  /* ---- Apple Pencil en botones y menús: el "click" sintético a veces no llega con el lápiz, así que se dispara a mano ---- */
+  /* ---- Lápiz y dedo en botones y menús: el "click" sintético a veces no llega en el iPad, así que se dispara a mano al levantar ---- */
   (function penTaps() {
     let down = null, swallow = null, swallowAt = 0;
     const hit = (t) => t && t.closest && t.closest('button, label, [role="button"], summary, a');
     document.addEventListener('pointerdown', (e) => {
-      if (e.pointerType !== 'pen') return;
+      if (e.pointerType === 'mouse') return;
       const el = hit(e.target); down = el ? { el, x: e.clientX, y: e.clientY } : null;
     }, true);
     document.addEventListener('pointerup', (e) => {
-      if (e.pointerType !== 'pen' || !down) return;
+      if (e.pointerType === 'mouse' || !down) return;
       const d = down; down = null;
+      if (Math.hypot(e.clientX - d.x, e.clientY - d.y) > 14) return; // fue un arrastre (por ejemplo, desplazar la lista), no un toque
       const up = document.elementFromPoint(e.clientX, e.clientY), el = hit(up);
       if (el !== d.el || d.el.disabled) return;
       swallow = el; swallowAt = performance.now();
       el.click();
     }, true);
+    document.addEventListener('pointercancel', () => { down = null; }, true);
     document.addEventListener('click', (e) => {
       if (swallow && performance.now() - swallowAt < 600 && e.isTrusted && hit(e.target) === swallow) { e.stopImmediatePropagation(); e.preventDefault(); swallow = null; }
     }, true);
@@ -669,6 +672,7 @@
   }
 
   viewport.addEventListener('pointerdown', (e) => {
+    vrect = null;
     if (opening) return;
     e.preventDefault();
     const now = performance.now();
