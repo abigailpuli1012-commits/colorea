@@ -1,0 +1,173 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
+<title>Colorea</title>
+<meta name="claude:search" content="Aplicación para colorear con dibujos de líneas que se generan solos (mandalas, jardines, vidrieras, pueblos, paisajes). Tiene biblioteca de pinceles con textura, cubo, goma, zoom con dos dedos y colorear dentro de las líneas. Parecida a Procreate para colorear o a los libros de colorear digitales.">
+<meta name="theme-color" content="#16131a">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Colorea">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="icon-512.png">
+<link rel="icon" href="icon-192.png">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+
+<!-- ===================== INICIO / GALERÍA ===================== -->
+<main id="home" class="screen">
+  <header class="home-top">
+    <div class="brand"><span class="logo" aria-hidden="true"></span><h1>Colorea</h1></div>
+    <div class="home-actions">
+      <button class="btn" id="btnUpload" type="button"><svg viewBox="0 0 24 24"><path d="M12 16V4m0 0l-4 4m4-4l4 4M4 16v3a1 1 0 001 1h14a1 1 0 001-1v-3"/></svg><span>Subir dibujo</span></button>
+      <button class="btn" id="btnSearch" type="button"><svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="6.500"/><path d="M16 16l5 5"/></svg><span>Buscar fotos</span></button>
+      <button class="btn" id="btnPhoto" type="button"><svg viewBox="0 0 24 24"><rect x="3" y="6" width="18" height="14" rx="2"/><circle cx="12" cy="13" r="3.5"/><path d="M8 6l1.5-2h5L16 6"/></svg><span>Foto a dibujo</span></button>
+    </div>
+  </header>
+
+  <section class="block" id="mineBlock" hidden>
+    <h2>Seguir coloreando</h2>
+    <div class="row" id="mineRow"></div>
+  </section>
+
+  <section class="block">
+    <div class="block-head">
+      <h2>Para colorear</h2>
+      <p class="hint">Se van creando dibujos nuevos mientras bajas</p>
+    </div>
+    <nav class="chips" id="chips" aria-label="Tipo de dibujo"></nav>
+    <div class="grid" id="grid"></div>
+    <div id="sentinel" class="sentinel"><span class="dots"><i></i><i></i><i></i></span></div>
+  </section>
+</main>
+
+<!-- ===================== EDITOR ===================== -->
+<section id="editor" class="screen hidden" aria-label="Editor">
+  <div id="viewport">
+    <div id="stage">
+      <canvas id="cColor"></canvas>
+      <canvas id="cStroke"></canvas>
+      <canvas id="cLines"></canvas>
+      <div id="grain"></div>
+    </div>
+  </div>
+
+  <div class="topbar" id="topbar">
+    <button class="icon" id="btnClose" type="button" aria-label="Volver a la galería"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
+    <button class="icon" id="btnSettings" type="button" aria-label="Ajustes"><svg viewBox="0 0 24 24"><path d="M4 7h10M18 7h2M4 17h2M10 17h10"/><circle cx="16" cy="7" r="2"/><circle cx="8" cy="17" r="2"/></svg></button>
+    <div class="grow"></div>
+    <span class="status" id="status" aria-live="polite"></span>
+    <button class="icon" id="btnUndo" type="button" aria-label="Deshacer"><svg viewBox="0 0 24 24"><path d="M9 7L4 12l5 5M4 12h10a6 6 0 010 12"/></svg></button>
+    <button class="icon" id="btnRedo" type="button" aria-label="Rehacer"><svg viewBox="0 0 24 24" style="transform:scaleX(-1)"><path d="M9 7L4 12l5 5M4 12h10a6 6 0 010 12"/></svg></button>
+    <button class="icon" id="btnLines" type="button" aria-label="Mostrar u ocultar líneas"><svg viewBox="0 0 24 24"><path d="M4 18L9 8l4 7 3-5 4 8z"/></svg></button>
+    <button class="icon" id="btnFit" type="button" aria-label="Ajustar a pantalla"><svg viewBox="0 0 24 24"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></svg></button>
+    <button class="icon" id="btnExport" type="button" aria-label="Guardar imagen"><svg viewBox="0 0 24 24"><path d="M12 4v11m0 0l-4-4m4 4l4-4M5 19h14"/></svg></button>
+  </div>
+
+  <aside class="toolbar" id="toolbar">
+    <div class="vslider" id="slSize" role="slider" aria-label="Tamaño del pincel" aria-valuemin="1" aria-valuemax="100"><div class="track"><div class="fill"></div></div><div class="thumb"></div></div>
+    <div class="vslider small" id="slOpacity" role="slider" aria-label="Opacidad" aria-valuemin="5" aria-valuemax="100"><div class="track"><div class="fill"></div></div><div class="thumb"></div></div>
+    <div class="tools">
+      <button class="tool active" id="toolBrush" type="button" aria-label="Pincel (toca otra vez para ver la biblioteca)"><svg viewBox="0 0 24 24"><path d="M18 3l3 3-9 9-3-3zM9 12c-3 0-4 2-4 4 0 2-1 3-2 4 3 1 8 0 8-4"/></svg></button>
+      <button class="tool" id="toolFill" type="button" aria-label="Cubo de relleno"><svg viewBox="0 0 24 24"><path d="M5 12l7-8 7 8-7 7zM3 12h18M20 15c1 1.5 1.5 2.4 1.5 3.2a1.5 1.5 0 01-3 0c0-.8.5-1.7 1.5-3.200z"/></svg></button>
+      <button class="tool" id="toolErase" type="button" aria-label="Goma"><svg viewBox="0 0 24 24"><path d="M4 16l9-10 7 6-7 8H8zM9 20h11"/></svg></button>
+    </div>
+  </aside>
+
+  <div class="bottombar" id="bottombar">
+    <div class="hslider" id="slLight" role="slider" aria-label="Claro u oscuro del color"><div class="htrack"></div><div class="hthumb"></div></div>
+    <div class="bar">
+      <button class="icon" id="btnPick" type="button" aria-label="Cuentagotas"><svg viewBox="0 0 24 24"><path d="M15 4l5 5-3 3-5-5zM12 7l-8 8v5h5l8-8M11 8l5 5"/></svg></button>
+      <button class="icon" id="btnPalettes" type="button" aria-label="Paletas"><svg viewBox="0 0 24 24"><path d="M12 3a9 9 0 100 18c1.400 0 2-1 1.500-2s-.5-2 1-2H17a4 4 0 004-4c0-5-4-10-9-10z"/><circle cx="7.500" cy="11" r="1"/><circle cx="10" cy="7.500" r="1"/><circle cx="15" cy="7.500" r="1"/></svg></button>
+      <button class="arrow" id="swPrev" type="button" aria-label="Colores anteriores"><svg viewBox="0 0 24 24"><path d="M15 5l-7 7 7 7"/></svg></button>
+      <div class="swatches" id="swatches"></div>
+      <button class="arrow" id="swNext" type="button" aria-label="Más colores"><svg viewBox="0 0 24 24"><path d="M9 5l7 7-7 7"/></svg></button>
+      <button class="wheel" id="btnColor" type="button" aria-label="Elegir color"><span id="curColor"></span></button>
+    </div>
+  </div>
+
+  <button class="show-ui" id="btnShowUI" type="button" aria-label="Mostrar controles" hidden><svg viewBox="0 0 24 24"><path d="M2 12s4-7 10-7 10 7 10 7-4 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></svg></button>
+  <div class="loading" id="loading" hidden><span class="dots"><i></i><i></i><i></i></span><p>Preparando el dibujo…</p></div>
+</section>
+
+<!-- ===================== PANELES ===================== -->
+<div class="scrim" id="scrim" hidden></div>
+
+<section class="sheet brushes" id="brushSheet" role="dialog" aria-label="Biblioteca de pinceles" hidden>
+  <header><input id="brushSearch" type="search" placeholder="Buscar pinceles" autocomplete="off"><button class="icon" data-close type="button" aria-label="Cerrar"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg></button></header>
+  <div class="split"><nav id="brushCats"></nav><div id="brushList"></div></div>
+</section>
+
+<section class="sheet settings" id="settingsSheet" role="dialog" aria-label="Ajustes" hidden>
+  <header><h3>Ajustes</h3><button class="icon" data-close type="button" aria-label="Cerrar"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg></button></header>
+  <div class="body">
+    <h4>Colorear dentro de las líneas</h4>
+    <div class="radios" id="clipRadios">
+      <button type="button" data-v="auto"><b>Automático</b><small>La pintura se queda en la zona donde empiezas</small></button>
+      <button type="button" data-v="free"><b>A mano alzada</b><small>Sin límites, pintas donde quieras</small></button>
+      <button type="button" data-v="adv"><b>Avanzado</b><small>Rellena cada zona que toques sin cruzar líneas</small></button>
+    </div>
+    <h4>Controles</h4>
+    <label class="sw"><span>Ocultar controles</span><input type="checkbox" id="setHide"><i></i></label>
+    <label class="sw"><span>Invertir controles</span><input type="checkbox" id="setFlip"><i></i></label>
+    <h4>Gestos y lápiz</h4>
+    <label class="sw"><span>Deshacer con dos dedos</span><input type="checkbox" id="setTwo"><i></i></label>
+    <label class="sw"><span>Colorear solo con Apple Pencil</span><input type="checkbox" id="setPen"><i></i></label>
+    <h4>Aspecto</h4>
+    <label class="sw"><span>Relleno con volumen</span><input type="checkbox" id="setVol"><i></i></label>
+    <label class="sw"><span>Textura de papel</span><input type="checkbox" id="setPaper"><i></i></label>
+    <label class="sw"><span>Líneas visibles</span><input type="checkbox" id="setLines"><i></i></label>
+  </div>
+</section>
+
+<section class="sheet palettes" id="paletteSheet" role="dialog" aria-label="Paletas" hidden>
+  <header><h3>Paletas</h3><button class="icon" data-close type="button" aria-label="Cerrar"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg></button></header>
+  <div class="body" id="paletteList"></div>
+</section>
+
+<section class="sheet search" id="searchSheet" role="dialog" aria-label="Buscar fotos" hidden>
+  <header>
+    <form id="searchForm" class="searchbar"><input id="searchInput" type="search" placeholder="Busca: gato, mariposa, faro…" autocomplete="off" enterkeyhint="search" aria-label="Qué foto buscas"><button class="btn primary" type="submit">Buscar</button></form>
+    <button class="icon" data-close type="button" aria-label="Cerrar"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
+  </header>
+  <div class="suggest" id="suggest"></div>
+  <div class="body">
+    <p class="hint" id="searchMsg">Fotos con licencia abierta de Wikimedia Commons y Openverse. Se convierten en dibujo para colorear.</p>
+    <div class="results" id="results"></div>
+  </div>
+</section>
+
+<section class="sheet photo" id="photoSheet" role="dialog" aria-label="Convertir foto en dibujo" hidden>
+  <header><h3>Foto a dibujo</h3><button class="icon" data-close type="button" aria-label="Cerrar"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg></button></header>
+  <div class="body">
+    <canvas id="photoPrev" width="640" height="450"></canvas>
+    <label class="range"><span>Menos detalle</span><input type="range" id="detail" min="0" max="100" value="45" aria-label="Cantidad de detalle"><span>Más detalle</span></label>
+    <p class="hint" id="photoCredit"></p>
+    <div class="actions"><button class="btn" id="photoOther" type="button">Elegir otra</button><button class="btn primary" id="photoGo" type="button">Colorear</button></div>
+  </div>
+</section>
+
+<section class="sheet picker" id="colorSheet" role="dialog" aria-label="Elegir color" hidden>
+  <header><h3>Color</h3><button class="icon" data-close type="button" aria-label="Cerrar"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg></button></header>
+  <div class="body">
+    <canvas id="svBox" width="240" height="170"></canvas>
+    <canvas id="hueBar" width="240" height="22"></canvas>
+    <div class="hexrow"><span class="chip" id="hexChip"></span><input id="hexInput" type="text" maxlength="7" spellcheck="false" autocomplete="off" aria-label="Código de color"></div>
+    <h4>Usados hace poco</h4>
+    <div class="recent" id="recentColors"></div>
+  </div>
+</section>
+
+<div class="toast" id="toast" role="status" hidden></div>
+
+<input type="file" id="fileLine" accept="image/*" hidden>
+<input type="file" id="filePhoto" accept="image/*" hidden>
+
+<script src="js/lineart.js"></script>
+<script src="js/brushes.js"></script>
+<script src="js/app.js"></script>
+</body>
+</html>
