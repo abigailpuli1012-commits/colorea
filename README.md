@@ -34,3 +34,10 @@ La lista es continua: tocas una sección y baja hasta ella; la sección resaltad
 - Los pinceles de sello idéntico (pluma, tinta, rotulador, aerógrafo, pincel, círculo, cuadrado…) guardan su sello y lo estampan: unas 8 veces menos trabajo por trazo. El recorte a la zona de color se hace una vez por movimiento y no en cada sello.
 - Si la tablet va justa, las pinceladas se separan un poco solas hasta que se recupera (nunca se atasca el lápiz); un salto enorme entre dos puntos ya no cuesta cientos de sellos de golpe.
 - Si el sistema le quita el lápiz al lienzo en un trazo rápido, el trazo se cierra bien.
+## v10 – v12 (Apple Pencil)
+- v10: el zoom con dos dedos vuelve a funcionar (ya no se confunden los dedos con la palma).
+- v11: pinceles con azar (pelo, pelaje, aerosol…) usan varias versiones guardadas de cada sello; los lienzos pequeños se reutilizan para no quedarse sin memoria.
+- v12: **la presión del Apple Pencil cambiaba el tamaño exacto de cada sello, así que casi nunca se reutilizaban sellos guardados y los pinceles iban 3–10 veces más lentos que con dedo o ratón.** Ahora la presión se suaviza y se reparte en escalones de 1/16: con el lápiz los pinceles van igual de rápido que sin presión.
+  - Punta adelantada (Ajustes → «Adelantar la punta del lápiz»): unos sellos por delante del último punto real, en una capa aparte que se borra en cada movimiento; respeta la zona de color. Se puede desactivar.
+  - Los pinceles con textura recortan a la zona una sola vez por movimiento.
+  - Sin oyentes de `touchmove` sobre el lienzo; guardado automático a los 15 s; el historial de deshacer en iPad usa menos memoria.

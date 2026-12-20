@@ -662,7 +662,8 @@
   /* Pinceles con azar (pelo, pelaje, aerosol, brillos…): se guardan varias versiones de cada sello y se elige una al azar.
      Así siguen viéndose irregulares, pero ya no hay que dibujar decenas de pelos en cada sello. */
   const POOL = new Map();
-  const NV = 5, NA = 12;
+  const NV = 4, NA = 8;
+  let POOLPX = 0; // píxeles guardados en POOL: se limita para no gastar la memoria de dibujo del iPad
   /* Los lienzos pequeños se reutilizan: crear y soltar cientos hace que el iPad se quede sin memoria de dibujo y deje de pintar. */
   const FREE = new Map();
   function getCanvas(w) {
@@ -672,6 +673,7 @@
   }
   function freeCanvases(list) {
     list.forEach((e) => { const w = e.c.width; let a = FREE.get(w); if (!a) FREE.set(w, a = []); if (a.length < 24) a.push(e.c); });
+    // (los lienzos que no caben en la reserva se sueltan solos)
   }
   const stampSize = (dq, margin) => Math.ceil((Math.ceil(dq * margin) + 4) * 2 / 16) * 16;
 
@@ -687,11 +689,11 @@
       this.carry = 0; this.started = false; this.bb = null;
       this.minStep = o.minStep || 0.7; // en tablet se separan un poco más las pinceladas: menos trabajo, mismo aspecto
       this.stepMul = 1; // la app lo sube si la tablet va justa, para que nunca se atasque
-      this.same = isCacheable(o.key); this.pool = !this.same && !this.def.begin && !this.def.smudge; this.angDep = /\.ang\b/.test(String(this.def.draw)); this.sc = new Map(); this.hit = 0; this.miss = 0; this.dirty = null;
+      this.same = isCacheable(o.key); this.pool = !this.same && !this.def.begin && !this.def.smudge; this.angDep = /\.ang\b/.test(String(this.def.draw)); this.sc = new Map(); this.scpx = 0; this.hit = 0; this.miss = 0; this.dirty = null;
     }
     // sello ya dibujado para este tamaño, flujo y posición (a cuartos de píxel, así los bordes salen igual de nítidos)
     cached(d, f, x, y) {
-      const D = this.def, dq = d < 12 ? Math.round(d * 4) / 4 : Math.round(d * 2) / 2, fq = Math.round(f * 24) / 24, Q = dq < 20 ? 4 : 2;
+      const D = this.def, dq = d < 12 ? Math.round(d * 4) / 4 : Math.round(d * 2) / 2, fq = Math.round(f * 24) / 24, Q = dq < 8 ? 4 : (dq < 24 ? 2 : 1);
       let ix = Math.floor(x), iy = Math.floor(y), qx = Math.round((x - ix) * Q), qy = Math.round((y - iy) * Q);
       if (qx === Q) { qx = 0; ix++; } if (qy === Q) { qy = 0; iy++; }
       const k = dq + '|' + fq + '|' + qx + '|' + qy;
@@ -701,8 +703,8 @@
         this.miss++;
         const w = stampSize(dq, D.margin), m = w / 2, c = getCanvas(w);
         D.draw(c.getContext('2d'), m + qx / Q, m + qy / Q, dq, fq, this.rgb, { ang: 0, ox: 0, oy: 0 });
-        if (this.sc.size >= 48) { freeCanvases([...this.sc.values()]); this.sc.clear(); }
-        e = { c, m }; this.sc.set(k, e);
+        if (this.sc.size >= 160 || this.scpx > 3e6) { freeCanvases([...this.sc.values()]); this.sc.clear(); this.scpx = 0; }
+        e = { c, m }; this.sc.set(k, e); this.scpx += w * w;
       }
       return { c: e.c, dx: ix - e.m, dy: iy - e.m };
     }
@@ -716,12 +718,40 @@
         this.miss++;
         const w = stampSize(dq, D.margin), m = w / 2, c = getCanvas(w);
         D.draw(c.getContext('2d'), m, m, dq, fq, this.rgb, { ang: ab * TAU / NA, ox: 0, oy: 0 });
-        if (POOL.size >= 140) { freeCanvases([...POOL.values()]); POOL.clear(); }
-        e = { c, m }; POOL.set(k, e);
+        if (POOL.size >= 400 || POOLPX > 6e6) { freeCanvases([...POOL.values()]); POOL.clear(); POOLPX = 0; }
+        e = { c, m }; POOL.set(k, e); POOLPX += w * w;
       }
       return { c: e.c, dx: Math.round(x) - e.m, dy: Math.round(y) - e.m };
     }
-    release() { freeCanvases([...this.sc.values()]); this.sc.clear(); }
+    /* Punta adelantada: unos sellos más allá del último punto real, en una capa aparte que se borra en cada movimiento.
+       Solo sirve para que la tinta se vea pegada a la punta del lápiz; lo que queda dibujado es siempre lo real. */
+    ghost(ctx, x1, y1, p) {
+      if (!this.started || !(this.same || this.pool) || this.def.grain || this.def.smudge || this.o.regionMode === 'adv') return null;
+      const dx = x1 - this.lx, dy = y1 - this.ly, dist = Math.hypot(dx, dy); if (dist < 1) return null;
+      const D = this.def; let s = this.carry, n = 0, bb = null;
+      ctx.globalAlpha = this.alpha; ctx.globalCompositeOperation = 'source-over';
+      while (s <= dist && n < 16) {
+        const t = s / dist, pp = this.lp + (p - this.lp) * t, pq = Math.round(pp * 16) / 16, d = this.diam(pq);
+        const f = Math.min(1, D.flow * (D.pFlow ? 0.35 + 0.65 * pq : 1)), x = this.lx + dx * t, y = this.ly + dy * t;
+        const cs = this.same ? this.cached(d, f, x, y) : this.pooled(d, f, x, y);
+        ctx.drawImage(cs.c, cs.dx, cs.dy);
+        const w = cs.c.width;
+        if (!bb) bb = { x0: cs.dx, y0: cs.dy, x1: cs.dx + w, y1: cs.dy + w };
+        else { if (cs.dx < bb.x0) bb.x0 = cs.dx; if (cs.dy < bb.y0) bb.y0 = cs.dy; if (cs.dx + w > bb.x1) bb.x1 = cs.dx + w; if (cs.dy + w > bb.y1) bb.y1 = cs.dy + w; }
+        s += Math.max(this.minStep, this.diam(pp) * D.spacing) * this.stepMul; n++;
+      }
+      ctx.globalAlpha = 1;
+      const mk = this.mask;
+      if (bb && mk) { // la punta también respeta la zona de color
+        const sx = Math.max(0, bb.x0), sy = Math.max(0, bb.y0), ex = Math.min(mk.width, bb.x1), ey = Math.min(mk.height, bb.y1);
+        if (ex > sx && ey > sy) {
+          ctx.save(); ctx.beginPath(); ctx.rect(sx, sy, ex - sx, ey - sy); ctx.clip();
+          ctx.globalCompositeOperation = 'destination-in'; ctx.drawImage(mk, sx, sy, ex - sx, ey - sy, sx, sy, ex - sx, ey - sy); ctx.restore();
+        } else { ctx.clearRect(bb.x0, bb.y0, bb.x1 - bb.x0, bb.y1 - bb.y0); }
+      }
+      return bb;
+    }
+    release() { freeCanvases([...this.sc.values()]); this.sc.clear(); this.scpx = 0; }
     // recorta lo pintado a la zona de color de una sola vez (la máscara es de todo o nada, así que repetirlo no daña nada)
     flush() {
       const dr = this.dirty; if (!dr) return; this.dirty = null;
@@ -766,12 +796,16 @@
       this.flush();
     }
     stamp(x, y, p) {
-      const D = this.def, d = this.diam(p);
-      if (D.smudge) return this.smudgeStamp(x, y, d);
+      const D = this.def;
+      if (D.smudge) return this.smudgeStamp(x, y, this.diam(p));
+      // con el Apple Pencil la presión cambia sin parar: si cada sello tuviera su tamaño exacto, nunca se repetirían y no habría sellos guardados.
+      // Se reparte en escalones de 1/16 (apenas se nota) y así casi todos los sellos se reutilizan.
+      if (this.same || this.pool) p = Math.round(p * 16) / 16;
+      const d = this.diam(p);
       const f = Math.min(1, D.flow * (D.pFlow ? 0.35 + 0.65 * p : 1));
       const m = Math.ceil(d * D.margin) + 4, w = m * 2, x0 = Math.floor(x - m), y0 = Math.floor(y - m);
       // si casi nunca se repite el mismo sello (la presión cambia sin parar), guardar sellos sale más caro que dibujarlos
-      if ((this.same || this.pool) && this.hit + this.miss > 60 && this.miss > (this.hit + this.miss) * 0.5) { this.same = false; this.pool = false; }
+      if ((this.same || this.pool) && this.hit + this.miss > 240 && this.miss > (this.hit + this.miss) * 0.75) { this.same = false; this.pool = false; }
       const cs = this.same ? this.cached(d, f, x, y) : (this.pool ? this.pooled(d, f, x, y) : null);
       if (cs && !D.grain && this.o.regionMode !== 'adv') {
         // vía rápida: un solo dibujo por sello; el recorte a la zona se hace después, una vez por movimiento
@@ -800,7 +834,12 @@
         if (TEX[D.grain]) { sctx.globalCompositeOperation = 'source-atop'; sctx.fillStyle = texTiles(D.grain).tint; sctx.fillRect(x0, y0, w, w); }
         sctx.setTransform(1, 0, 0, 1, 0, 0);
       }
-      this.clipTo(x, y, x0, y0, w, w);
+      // con recorte por zona automático, se recorta una sola vez por movimiento (flush) en vez de en cada sello
+      if (this.mask && this.o.regionMode !== 'adv') {
+        const dr = this.dirty, ex = x0 + w, ey = y0 + w;
+        if (!dr) this.dirty = { x0, y0, x1: ex, y1: ey };
+        else { if (x0 < dr.x0) dr.x0 = x0; if (y0 < dr.y0) dr.y0 = y0; if (ex > dr.x1) dr.x1 = ex; if (ey > dr.y1) dr.y1 = ey; }
+      } else this.clipTo(x, y, x0, y0, w, w);
       this.note(x0, y0, w, w);
       const t = this.t;
       t.globalAlpha = this.alpha; t.globalCompositeOperation = this.op;

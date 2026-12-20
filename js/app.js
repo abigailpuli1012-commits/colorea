@@ -2,7 +2,7 @@
 (function () {
   'use strict';
   const $ = (id) => document.getElementById(id);
-  const VERSION = 'v11';
+  const VERSION = 'v12';
   // En iPad/iPhone el lienzo es más pequeño (menos memoria y menos tirones); en ordenador, a máxima calidad.
   const IOS = /iPad|iPhone|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1) || /[?&]ios=1/.test(location.search);
   const DW = LineArt.DW, DH = LineArt.DH, S = IOS ? 1.5 : 2, CW = Math.round(DW * S), CH = Math.round(DH * S);
@@ -12,7 +12,7 @@
   const KIND_LABEL = { mandala: 'Mandala', mandala1: 'Mandala fácil', mandala2: 'Mandala media', mandala3: 'Mandala difícil', garden: 'Jardín', stained: 'Vidriera', town: 'Pueblo', landscape: 'Paisaje', upload: 'Mi dibujo', photo: 'Mi foto' };
 
   /* ---------- Ajustes ---------- */
-  const DEFAULTS = { clip: 'auto', hide: false, flip: false, two: true, pen: false, vol: true, paper: true, lines: true, brushKey: 'brush', size: 34, opacity: 100, color: '#e8563f', palette: 0, favs: [], recents: ['brush', 'pencil'], colors: [], newGone: false, penAuto: false, hud: false };
+  const DEFAULTS = { clip: 'auto', hide: false, flip: false, two: true, pen: false, vol: true, paper: true, lines: true, brushKey: 'brush', size: 34, opacity: 100, color: '#e8563f', palette: 0, favs: [], recents: ['brush', 'pencil'], colors: [], newGone: false, penAuto: false, hud: false, predict: true };
   const st = Object.assign({}, DEFAULTS);
   try { Object.assign(st, JSON.parse(localStorage.getItem('colorea.s1') || '{}')); } catch (e) { /* sin almacenamiento */ }
   function saveSettings() { try { localStorage.setItem('colorea.s1', JSON.stringify(st)); } catch (e) { /* nada */ } }
@@ -266,9 +266,9 @@
 
   /* ====================== EDITOR ====================== */
   const editor = $('editor'), viewport = $('viewport'), stage = $('stage');
-  const cColor = $('cColor'), cStroke = $('cStroke'), cLines = $('cLines');
-  [cColor, cStroke, cLines].forEach((c) => { c.width = CW; c.height = CH; });
-  const xColor = cColor.getContext('2d'), xStroke = cStroke.getContext('2d'), xLines = cLines.getContext('2d');
+  const cColor = $('cColor'), cStroke = $('cStroke'), cPred = $('cPred'), cLines = $('cLines');
+  [cColor, cStroke, cPred, cLines].forEach((c) => { c.width = CW; c.height = CH; });
+  const xColor = cColor.getContext('2d'), xStroke = cStroke.getContext('2d'), xPred = cPred.getContext('2d'), xLines = cLines.getContext('2d');
   const maskC = document.createElement('canvas');
   const preC = document.createElement('canvas'); preC.width = 1; preC.height = 1; const xPre = preC.getContext('2d'); // se agranda la primera vez que hace falta
   let reg = null, work = null, linesBlob = null, dirty = false, saveT = 0, opening = false;
@@ -306,7 +306,7 @@
   window.addEventListener('resize', () => { if (!editor.classList.contains('hidden')) { if (!view.touched) fitView(); else { clampView(); applyView(); } layoutSliders(); renderSwatches(); } });
 
   /* ---- historial de deshacer ---- */
-  const undoS = [], redoS = []; let budget = 0; const MAXPX = 14e6;
+  const undoS = [], redoS = []; let budget = 0; const MAXPX = IOS ? 9e6 : 14e6;
   function bbClamp(bb) {
     const x0 = clamp(Math.floor(bb.x0) - 3, 0, CW - 1), y0 = clamp(Math.floor(bb.y0) - 3, 0, CH - 1);
     const x1 = clamp(Math.ceil(bb.x1) + 3, 1, CW), y1 = clamp(Math.ceil(bb.y1) + 3, 1, CH);
@@ -325,7 +325,7 @@
   $('btnUndo').addEventListener('click', undo); $('btnRedo').addEventListener('click', redo);
 
   /* ---- guardado ---- */
-  function markDirty() { dirty = true; clearTimeout(saveT); saveT = setTimeout(trySave, 6000); }
+  function markDirty() { dirty = true; clearTimeout(saveT); saveT = setTimeout(trySave, 15000); }
   // no se guarda mientras estás pintando: guardar congela unos instantes
   function trySave() { if (stroke || mode === 'stroke' || mode === 'pending' || mode === 'pinch') { saveT = setTimeout(trySave, 3000); return; } saveWork(); }
   document.addEventListener('visibilitychange', () => { if (document.hidden && dirty && work) saveWork(); });
@@ -666,12 +666,12 @@
     editor.classList.toggle('nochrome', !!st.hide); editor.classList.toggle('flip', !!st.flip); editor.classList.toggle('no-paper', !st.paper);
     $('btnShowUI').hidden = !st.hide; cLines.style.display = st.lines ? '' : 'none'; $('btnLines').setAttribute('aria-pressed', String(!!st.lines));
     document.querySelectorAll('#clipRadios button').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.v === st.clip)));
-    [['setHide', 'hide'], ['setFlip', 'flip'], ['setTwo', 'two'], ['setPen', 'pen'], ['setVol', 'vol'], ['setPaper', 'paper'], ['setLines', 'lines'], ['setHud', 'hud']].forEach(([id, k]) => { $(id).checked = !!st[k]; });
+    [['setHide', 'hide'], ['setFlip', 'flip'], ['setTwo', 'two'], ['setPen', 'pen'], ['setPredict', 'predict'], ['setVol', 'vol'], ['setPaper', 'paper'], ['setLines', 'lines'], ['setHud', 'hud']].forEach(([id, k]) => { $(id).checked = !!st[k]; });
     setHud(!!st.hud);
     layoutSliders();
   }
   document.querySelectorAll('#clipRadios button').forEach((b) => b.addEventListener('click', () => { st.clip = b.dataset.v; saveSettings(); applySettings(); }));
-  [['setHide', 'hide'], ['setFlip', 'flip'], ['setTwo', 'two'], ['setPen', 'pen'], ['setVol', 'vol'], ['setPaper', 'paper'], ['setLines', 'lines'], ['setHud', 'hud']].forEach(([id, k]) => {
+  [['setHide', 'hide'], ['setFlip', 'flip'], ['setTwo', 'two'], ['setPen', 'pen'], ['setPredict', 'predict'], ['setVol', 'vol'], ['setPaper', 'paper'], ['setLines', 'lines'], ['setHud', 'hud']].forEach(([id, k]) => {
     $(id).addEventListener('change', (e) => { st[k] = e.target.checked; saveSettings(); applySettings(); if (k === 'hide' && st.hide) closeSheets(); });
   });
   $('btnSettings').addEventListener('click', () => { applySettings(); openSheet('settingsSheet'); });
@@ -731,13 +731,14 @@
     }
     if (direct && preC.width !== CW) { preC.width = CW; preC.height = CH; }
     if (direct) { xPre.globalCompositeOperation = 'copy'; xPre.drawImage(cColor, 0, 0); xPre.globalCompositeOperation = 'source-over'; }
-    else cStroke.style.opacity = String(op);
-    lagEma = 0; stroke = new Brushes.Stroke(o); stroke.begin(pt.x, pt.y, p);
+    else { cStroke.style.opacity = String(op); cPred.style.opacity = String(op); }
+    lagEma = 0; pSm = p; vx = vy = 0; lastPt = null; clearGhost(); stroke = new Brushes.Stroke(o); stroke.begin(pt.x, pt.y, p);
     smooth = { x: pt.x, y: pt.y }; strokePointer = e ? e.pointerId : null;
     mode = 'stroke';
   }
   function endStroke() {
     if (!stroke) return;
+    clearGhost();
     const bb = stroke.bb; const s = stroke; stroke = null; mode = 'none';
     if (bb) {
       const b = bbClamp(bb);
@@ -749,25 +750,46 @@
       }
       noteColorUsed(); markDirty();
     }
-    cStroke.style.opacity = '1'; s.release();
+    cStroke.style.opacity = '1'; cPred.style.opacity = '1'; s.release();
   }
   function cancelStroke() {
     if (pending) { clearTimeout(pending.t); pending = null; }
+    clearGhost();
     if (!stroke) return;
     const bb = stroke.bb; stroke.release(); stroke = null; mode = 'none';
     if (bb) { const b = bbClamp(bb); if (direct) restore(grab(preC, b)); else xStroke.clearRect(b.x, b.y, b.w, b.h); }
-    cStroke.style.opacity = '1';
+    cStroke.style.opacity = '1'; cPred.style.opacity = '1';
   }
-  let lagEma = 0;
-  function feedStroke(e) {
+  let lagEma = 0, pSm = 1, vx = 0, vy = 0, lastPt = null, ghostBB = null, ghostT = 0;
+  function clearGhost() { clearTimeout(ghostT); const b = ghostBB; ghostBB = null; if (b) xPred.clearRect(b.x0 - 2, b.y0 - 2, b.x1 - b.x0 + 4, b.y1 - b.y0 + 4); }
+  function feedStroke(e, last) {
     const t0 = performance.now();
+    clearGhost();
     const list = (e.getCoalescedEvents && e.getCoalescedEvents()) || [];
     const evs = list.length ? list : [e];
+    let pr = 1;
     evs.forEach((ev) => {
-      const pt = toCanvas(ev), p = pressureOf(ev);
-      if (ev.pointerType === 'pen') stroke.move(pt.x, pt.y, p);
-      else { smooth.x += (pt.x - smooth.x) * 0.6; smooth.y += (pt.y - smooth.y) * 0.6; stroke.move(smooth.x, smooth.y, p); }
+      const pt = toCanvas(ev);
+      if (ev.pointerType === 'pen') {
+        pSm += (pressureOf(ev) - pSm) * 0.5; pr = pSm; // la presión del lápiz tiembla un poco: se suaviza
+        stroke.move(pt.x, pt.y, pr);
+        // velocidad de la punta (píxeles de lienzo por milisegundo), para adelantarla
+        if (lastPt) { const dt = ev.timeStamp - lastPt.t; if (dt > 0.4 && dt < 60) { vx = vx * 0.4 + ((pt.x - lastPt.x) / dt) * 0.6; vy = vy * 0.4 + ((pt.y - lastPt.y) / dt) * 0.6; } }
+        lastPt = { x: pt.x, y: pt.y, t: ev.timeStamp };
+      } else { pr = pressureOf(ev); smooth.x += (pt.x - smooth.x) * 0.6; smooth.y += (pt.y - smooth.y) * 0.6; stroke.move(smooth.x, smooth.y, pr); }
     });
+    if (!last && st.predict && lastPt && e.pointerType === 'pen' && !direct) {
+      let tx, ty;
+      const pe = e.getPredictedEvents && e.getPredictedEvents();
+      if (pe && pe.length) { const q = toCanvas(pe[pe.length - 1]); tx = q.x; ty = q.y; }
+      else if (Math.hypot(vx, vy) > 0.06) { tx = lastPt.x + vx * 24; ty = lastPt.y + vy * 24; }
+      if (tx !== undefined) {
+        const L = Math.hypot(tx - lastPt.x, ty - lastPt.y), cap = 70;
+        if (L > cap) { tx = lastPt.x + (tx - lastPt.x) * cap / L; ty = lastPt.y + (ty - lastPt.y) * cap / L; }
+        ghostBB = stroke.ghost(xPred, tx, ty, pr);
+        if (ghostBB) ghostT = setTimeout(clearGhost, 40);
+      }
+    }
     const cost = performance.now() - t0;
     dbg.avg = dbg.avg * 0.9 + cost * 0.1;
     // si la tablet va justa, las pinceladas se separan un poco para no atascarse; si va sobrada, vuelven a su sitio
@@ -868,7 +890,7 @@
     lastSeen = performance.now();
     const wasMode = mode;
     if (wasMode === 'pending' && pending) { clearTimeout(pending.t); const q = pending; pending = null; startStroke(toCanvas(q.e), 1, q.e); if (stroke) endStroke(); }
-    else if (wasMode === 'stroke' && stroke && e.pointerId === strokePointer) { if (e.type !== 'pointercancel') feedStroke(e); endStroke(); strokePointer = null; }
+    else if (wasMode === 'stroke' && stroke && e.pointerId === strokePointer) { if (e.type !== 'pointercancel') feedStroke(e, true); endStroke(); strokePointer = null; }
     else if (wasMode === 'fill' && e.type === 'pointerup' && rec.moved < 14) doFill(toCanvas(e));
     else if (wasMode === 'pan' && tool === 'fill' && e.pointerType === 'touch' && e.type === 'pointerup' && rec.moved < 14) doFill(toCanvas(e));
     else if (wasMode === 'pick') { if (tool === 'pick') setTool(prevTool); }
@@ -890,7 +912,10 @@
     else { view.tx -= e.deltaX; view.ty -= e.deltaY; view.touched = true; clampView(); applyView(); }
   }, { passive: false });
   ['gesturestart', 'gesturechange', 'gestureend'].forEach((n) => document.addEventListener(n, (e) => e.preventDefault()));
-  document.addEventListener('touchmove', (e) => { if (!editor.classList.contains('hidden') && e.target.closest && !e.target.closest('.sheet')) e.preventDefault(); }, { passive: false });
+  // el lienzo ya tiene touch-action:none: sin oyentes de touchmove encima, el iPad no tiene que esperar a la página en cada punto del lápiz.
+  // Solo se vigila el resto de la pantalla (barras, fondo), para que no rebote ni se desplace.
+  const noScroll = (e) => { if (e.target.closest && !e.target.closest('.sheet')) e.preventDefault(); };
+  [...editor.children, $('scrim')].forEach((el) => { if (el !== viewport) el.addEventListener('touchmove', noScroll, { passive: false }); });
 
   document.addEventListener('keydown', (e) => {
     if (editor.classList.contains('hidden') || /INPUT|TEXTAREA/.test((e.target.tagName || ''))) return;
