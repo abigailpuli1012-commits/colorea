@@ -135,6 +135,7 @@
   /* ================= Texturas de grano ================= */
   const tiles = {};
   function tile(kind) {
+    if (TEX[kind]) return texTiles(kind).mask;
     if (tiles[kind]) return tiles[kind];
     const S = 256, c = document.createElement('canvas'); c.width = c.height = S;
     const x = c.getContext('2d'), id = x.createImageData(S, S), d = id.data;
@@ -171,75 +172,313 @@
     c.closePath(); c.fill();
   }
 
+  /* ================= Texturas generadas (máscara de grano + tinte claro/oscuro) ================= */
+  const TS = 256, TAU = 6.2832, rnd = Math.random;
+  function pn(cx, cy, seed) { // ruido periódico 0..1; cx, cy = tamaño de celda en px (potencias de 2)
+    const nx = Math.max(1, TS / cx), ny = Math.max(1, TS / cy), g = new Float32Array(nx * ny);
+    let s = (Math.imul(seed, 2654435761) >>> 0) || 1; const r = () => { s = (Math.imul(s, 1664525) + 1013904223) >>> 0; return s / 4294967296; };
+    for (let i = 0; i < g.length; i++) g[i] = r();
+    const out = new Float32Array(TS * TS);
+    for (let y = 0; y < TS; y++) {
+      const gy = (y / TS) * ny, y0 = Math.floor(gy), fy = gy - y0, sy = fy * fy * (3 - 2 * fy), ya = (y0 % ny) * nx, yb = ((y0 + 1) % ny) * nx;
+      for (let x = 0; x < TS; x++) {
+        const gx = (x / TS) * nx, x0 = Math.floor(gx), fx = gx - x0, sx = fx * fx * (3 - 2 * fx), xa = x0 % nx, xb = (x0 + 1) % nx;
+        const top = g[ya + xa] + (g[ya + xb] - g[ya + xa]) * sx, bot = g[yb + xa] + (g[yb + xb] - g[yb + xa]) * sx;
+        out[y * TS + x] = top + (bot - top) * sy;
+      }
+    }
+    return out;
+  }
+  const sst = (a, b, v) => { const t = Math.min(1, Math.max(0, (v - a) / (b - a))); return t * t * (3 - 2 * t); };
+  // cada textura devuelve [opacidad 0..1, tinte -1..1] (negativo = más oscuro, positivo = más claro)
+  const TEX = {
+    steel(i, x, y, N) { const sc = N.s[i]; return [0.55 + 0.45 * sst(0.3, 0.7, N.b[i] * 0.6 + N.a[i] * 0.4), -(N.c[i] - 0.4) * 0.9 + (sc > 0.82 ? 0.6 : 0) - (sc < 0.1 ? 0.5 : 0)]; },
+    brushed(i, x, y, N) { return [0.88 + 0.12 * N.t[i], (N.t[i] - 0.5) * 1.3 + (rnd() - 0.5) * 0.15]; },
+    crumple(i, x, y, N) { const ridge = 1 - sst(0, 0.05, Math.min(Math.abs(N.b[i] - 0.5), Math.abs(N.m[i] - 0.5))); return [0.93, -ridge * 0.75 + (N.b[i] - 0.5) * 0.35]; },
+    geo(i, x, y) { const u = (x + y) % 16, v = (x - y + 256) % 16, par = (((x + y) >> 4) + ((x - y + 256) >> 4)) & 1; return [1, (u < 1.6 || v < 1.6) ? -0.65 : (par ? 0.18 : -0.06)]; },
+    graphite(i, x, y, N) { const m = 0.5 * N.a[i] + 0.5 * rnd(); return [0.3 + 0.7 * sst(0.2, 0.8, m), (N.s[i] - 0.5) * 0.55]; },
+    concrete(i, x, y, N) { const pore = (N.a[i] * 0.6 + rnd() * 0.4) > 0.8; return [pore ? 0.12 : 0.93, pore ? -0.6 : (N.b[i] - 0.5) * 0.5 + (N.c[i] - 0.5) * 0.4]; },
+    wood(i, x, y, N) { const rg = N.c[i] * 5 + (y / TS) * 22, v = Math.abs(rg - Math.floor(rg) - 0.5) * 2; return [1, -sst(0.72, 1, v) * 0.75 + (N.b[i] - 0.5) * 0.3]; },
+    planks(i, x, y, N) {
+      const row = y >> 5, ly = y & 31, h = ((Math.imul(row + 3, 2654435761) >>> 0) / 4294967296), jx = Math.floor(h * 256);
+      const rg = N.c[i] * 4 + (y / TS) * 18 + h * 3, v = Math.abs(rg - Math.floor(rg) - 0.5) * 2;
+      if (ly < 2) return [1, -0.9];
+      if (Math.abs(x - jx) < 2) return [1, -0.8];
+      return [1, (h - 0.5) * 0.4 - sst(0.75, 1, v) * 0.35];
+    },
+    modern(i, x) { const m = x & 15; return [1, (m < 2 ? -0.75 : (m < 9 ? 0.14 : -0.06)) + (rnd() - 0.5) * 0.05]; },
+    snake(i, x, y) {
+      const j0 = Math.floor(y / 16); let best = 1e9, by = 0;
+      for (let j = j0 - 1; j <= j0 + 1; j++) {
+        const off = (j & 1) * 16, i0 = Math.floor((x - off) / 32);
+        for (let k = i0 - 1; k <= i0 + 1; k++) { const dx = x - (k * 32 + off), dy = y - j * 16, dd = dx * dx + dy * dy; if (dd < best) { best = dd; by = dy; } }
+      }
+      const dn = Math.sqrt(best) / 18;
+      return [1, -0.7 * sst(0.72, 1, dn) + 0.35 * (1 - Math.min(1, dn)) - 0.1 + by / 18 * 0.12];
+    },
+    weave(i, x, y) { const par = ((x >> 3) + (y >> 3)) & 1, l = par ? (y & 7) : (x & 7), prof = Math.sin(Math.PI * (l + 0.5) / 8); return [1, (prof - 0.5) * 0.9 + (rnd() - 0.5) * 0.06]; },
+    chalk(i, x, y, N) { const m = 0.5 * N.a[i] + 0.5 * rnd(); return [0.1 + 0.9 * sst(0.35, 0.7, m) * 0.9, (N.s[i] - 0.5) * 0.3]; },
+    burnt(i, x, y, N) { const m = 0.45 * N.b[i] + 0.25 * N.a[i] + 0.3 * rnd(); return [m > 0.52 ? 0.95 : 0.08, (rnd() - 0.5) * 0.5]; }
+  };
+  const texCache = {};
+  function texTiles(kind) {
+    if (texCache[kind]) return texCache[kind];
+    const N = { a: pn(4, 4, 11), b: pn(16, 16, 12), c: pn(64, 64, 13), m: pn(32, 32, 14), s: pn(64, 2, 15), t: pn(128, 1, 16) };
+    const mc = document.createElement('canvas'), tc = document.createElement('canvas');
+    mc.width = mc.height = tc.width = tc.height = TS;
+    const mx = mc.getContext('2d'), tx = tc.getContext('2d'), mi = mx.createImageData(TS, TS), ti = tx.createImageData(TS, TS), md = mi.data, td = ti.data, fn = TEX[kind];
+    for (let y = 0; y < TS; y++) for (let x = 0; x < TS; x++) {
+      const i = y * TS + x, p = i * 4, r = fn(i, x, y, N), k = r[1];
+      md[p + 3] = Math.min(1, Math.max(0, r[0])) * 255;
+      td[p] = td[p + 1] = td[p + 2] = k > 0 ? 255 : 0; td[p + 3] = Math.min(1, Math.abs(k)) * 255 * 0.85;
+    }
+    mx.putImageData(mi, 0, 0); tx.putImageData(ti, 0, 0);
+    texCache[kind] = { mask: mx.createPattern(mc, 'repeat'), tint: tx.createPattern(tc, 'repeat') };
+    return texCache[kind];
+  }
+
+  /* ================= Utilidades para los pinceles nuevos ================= */
+  function dot(c, x, y, r, col) { c.fillStyle = col; c.beginPath(); c.arc(x, y, r, 0, TAU); c.fill(); }
+  function hueRot(c, deg) {
+    const r = c[0] / 255, g = c[1] / 255, b = c[2] / 255, mx = Math.max(r, g, b), mn = Math.min(r, g, b), l = (mx + mn) / 2;
+    let h = 0, s = 0;
+    if (mx !== mn) { const dd = mx - mn; s = l > 0.5 ? dd / (2 - mx - mn) : dd / (mx + mn); h = mx === r ? (g - b) / dd + (g < b ? 6 : 0) : mx === g ? (b - r) / dd + 2 : (r - g) / dd + 4; h /= 6; }
+    if (!s) return [l * 255, l * 255, l * 255];
+    h = (h + deg / 360 + 1) % 1;
+    const q = l < 0.5 ? l * (1 + s) : l + s - l * s, p = 2 * l - q;
+    const f = (t) => { t = (t + 1) % 1; return t < 1 / 6 ? p + (q - p) * 6 * t : t < 1 / 2 ? q : t < 2 / 3 ? p + (q - p) * (2 / 3 - t) * 6 : p; };
+    return [f(h + 1 / 3) * 255, f(h) * 255, f(h - 1 / 3) * 255];
+  }
+  // Rejilla anclada al lienzo: cada celda se dibuja una sola vez por trazo (para patrones y puntadas).
+  function cellsIn(st, X, Y, R, cell, stagger, fn) {
+    const rh = stagger ? cell * 0.866 : cell * 0.82, j0 = Math.floor((Y - R) / rh), j1 = Math.ceil((Y + R) / rh);
+    if (!st.done) st.done = new Set();
+    for (let j = j0; j <= j1; j++) {
+      const off = stagger ? (j & 1) * cell / 2 : 0, cy = j * rh, i0 = Math.floor((X - R - off) / cell), i1 = Math.ceil((X + R - off) / cell);
+      for (let i = i0; i <= i1; i++) {
+        const cx = i * cell + off, dx = cx - X, dy = cy - Y;
+        if (dx * dx + dy * dy > R * R) continue;
+        const key = (i + 5000) * 20011 + (j + 5000);
+        if (st.done.has(key)) continue; st.done.add(key);
+        fn(cx - st.ox, cy - st.oy, i, j);
+      }
+    }
+  }
+  function shell(c, cx, cy, s, fill, line, flip) {
+    c.save(); c.translate(cx, cy); if (flip) c.rotate(Math.PI);
+    const lobes = 5, ap = s * 0.5, pts = [];
+    for (let i = 0; i <= lobes; i++) { const a = (-170 + i * (160 / lobes)) * Math.PI / 180; pts.push([Math.cos(a) * s, Math.sin(a) * s + ap, a]); }
+    c.beginPath(); c.moveTo(0, ap); c.lineTo(pts[0][0], pts[0][1]);
+    for (let i = 0; i < lobes; i++) { const am = (pts[i][2] + pts[i + 1][2]) / 2; c.quadraticCurveTo(Math.cos(am) * s * 1.22, Math.sin(am) * s * 1.22 + ap, pts[i + 1][0], pts[i + 1][1]); }
+    c.closePath(); c.fillStyle = fill; c.fill();
+    c.fillRect(-s * 0.17, ap, s * 0.34, s * 0.16);
+    c.strokeStyle = line; c.lineWidth = Math.max(0.7, s * 0.06); c.lineCap = 'round';
+    for (let i = 0; i <= lobes; i++) { c.beginPath(); c.moveTo(0, ap); c.lineTo(pts[i][0] * 0.94, pts[i][1] * 0.94 + ap * 0.06); c.stroke(); }
+    c.restore();
+  }
+  const texBrush = (name, grain, extra) => Object.assign({
+    name, cat: 'texturas', sizeMul: 1.2, spacing: 0.08, flow: 1, grain, pSize: true, margin: 0.6,
+    draw(c, x, y, d, f, rgb) { soft(c, x, y, d / 2, 0.88, rgb, f); }
+  }, extra || {});
+  const patBegin = (st, d) => { st.cell = Math.max(15, d * 0.4); st.done = new Set(); };
+
   const DEFS = {
+    /* ---- Boceto ---- */
+    pen: {
+      name: 'Bolígrafo', cat: 'boceto', sizeMul: 0.28, spacing: 0.05, flow: 1, pSize: false, margin: 0.6,
+      draw(c, x, y, d, f, rgb) { soft(c, x, y, d / 2, 0.92, rgb, f); }
+    },
+    sketch: {
+      name: 'Lápiz de boceto', cat: 'boceto', sizeMul: 0.45, spacing: 0.06, flow: 0.7, grain: 'pencil', pSize: true, pFlow: true, margin: 0.8,
+      draw(c, x, y, d, f, rgb) { soft(c, x, y, d / 2, 0.8, rgb, f * 0.75); const j = d * 0.45; soft(c, x + (rnd() - 0.5) * j, y + (rnd() - 0.5) * j, d / 2.3, 0.8, rgb, f * 0.45); }
+    },
     pencil: {
-      name: 'Lápiz de color', cat: 'dibujo', sizeMul: 0.55, spacing: 0.07, flow: 0.95, grain: 'pencil', pSize: true, pFlow: true, margin: 0.6,
+      name: 'Lápiz de color', cat: 'boceto', sizeMul: 0.55, spacing: 0.07, flow: 0.95, grain: 'pencil', pSize: true, pFlow: true, margin: 0.6,
       draw(c, x, y, d, f, rgb) { soft(c, x, y, d / 2, 0.82, rgb, f); }
     },
+    ink: {
+      name: 'Pluma de tinta', cat: 'boceto', sizeMul: 0.65, spacing: 0.04, flow: 1, pSize: true, margin: 0.6,
+      draw(c, x, y, d, f, rgb) { soft(c, x, y, d / 2, 0.95, rgb, f); }
+    },
     marker: {
-      name: 'Rotulador', cat: 'dibujo', sizeMul: 0.8, spacing: 0.06, flow: 1, pSize: false, margin: 0.6,
+      name: 'Rotulador', cat: 'boceto', sizeMul: 0.8, spacing: 0.06, flow: 1, pSize: false, margin: 0.6,
       draw(c, x, y, d, f, rgb) { soft(c, x, y, d / 2, 0.93, rgb, f); }
     },
-    charcoal: {
-      name: 'Carbón de vid', cat: 'dibujo', sizeMul: 1, spacing: 0.08, flow: 0.8, grain: 'charcoal', pSize: true, pFlow: true, margin: 0.7,
-      draw(c, x, y, d, f, rgb) { const j = d * 0.12; soft(c, x + (Math.random() - 0.5) * j, y + (Math.random() - 0.5) * j, d / 2, 0.4, rgb, f); }
+    /* ---- Charcoal ---- */
+    compressed: {
+      name: 'Barra de Carbón Comprimido', cat: 'charcoal', isNew: true, sizeMul: 1.15, spacing: 0.06, flow: 1, grain: 'charcoal', pSize: true, pFlow: true, margin: 0.7,
+      draw(c, x, y, d, f, rgb) { soft(c, x, y, d / 2, 0.62, rgb, f); }
     },
-    brush: {
-      name: 'Pincel', cat: 'pintura', sizeMul: 1, spacing: 0.06, flow: 0.9, pSize: true, pFlow: false, margin: 0.6,
-      draw(c, x, y, d, f, rgb) { soft(c, x, y, d / 2, 0.72, rgb, f); }
-    },
-    oil: {
-      name: 'Óleo', cat: 'pintura', sizeMul: 1.1, spacing: 0.1, flow: 0.95, pSize: true, margin: 0.75,
-      begin(st, d) {
-        const n = Math.max(7, Math.min(26, Math.round(d / 3.2))); st.bristles = [];
-        for (let i = 0; i < n; i++) {
-          const a = Math.random() * 6.283, r = Math.sqrt(Math.random()) * d * 0.42;
-          st.bristles.push({ ox: Math.cos(a) * r, oy: Math.sin(a) * r, r: d * (0.07 + Math.random() * 0.05), l: (Math.random() - 0.5) * 0.42 });
-        }
-      },
-      draw(c, x, y, d, f, rgb, st) {
-        soft(c, x, y, d * 0.4, 0.9, rgb, f * 0.4);
-        (st.bristles || []).forEach((b) => { c.fillStyle = rgba(shade(rgb, b.l), f); c.beginPath(); c.arc(x + b.ox, y + b.oy, b.r, 0, 6.2832); c.fill(); });
+    burnt: {
+      name: 'Carbón de Madera Quemada', cat: 'charcoal', isNew: true, sizeMul: 1, spacing: 0.09, flow: 0.9, grain: 'burnt', pSize: true, margin: 0.8,
+      draw(c, x, y, d, f, rgb) {
+        const j = d * 0.18; soft(c, x + (rnd() - 0.5) * j, y + (rnd() - 0.5) * j, d / 2, 0.35, rgb, f);
+        for (let i = 0; i < 4; i++) { const a = rnd() * TAU, r = d * (0.45 + rnd() * 0.15); dot(c, x + Math.cos(a) * r, y + Math.sin(a) * r, Math.max(0.6, d * 0.025), rgba(rgb, f * 0.7)); }
       }
     },
+    redearth: {
+      name: 'Carbón de Tierra Roja', cat: 'charcoal', isNew: true, sizeMul: 1.1, spacing: 0.07, flow: 0.9, grain: 'chalk', pSize: true, pFlow: true, margin: 0.7,
+      draw(c, x, y, d, f, rgb) { soft(c, x, y, d / 2, 0.7, rgb, f); }
+    },
+    charcoal: {
+      name: 'Carbón de vid', cat: 'charcoal', sizeMul: 1, spacing: 0.08, flow: 0.8, grain: 'charcoal', pSize: true, pFlow: true, margin: 0.7,
+      draw(c, x, y, d, f, rgb) { const j = d * 0.12; soft(c, x + (rnd() - 0.5) * j, y + (rnd() - 0.5) * j, d / 2, 0.4, rgb, f); }
+    },
+    /* ---- Pintura ---- */
     watercolor: {
       name: 'Acuarela', cat: 'pintura', sizeMul: 1.5, spacing: 0.1, flow: 0.2, grain: 'paper', pSize: true, pFlow: true, margin: 0.7,
       draw(c, x, y, d, f, rgb) {
         const g = c.createRadialGradient(x, y, 0, x, y, d / 2);
         g.addColorStop(0, rgba(rgb, f * 0.6)); g.addColorStop(0.75, rgba(rgb, f * 0.95)); g.addColorStop(1, rgba(rgb, 0));
-        c.fillStyle = g; c.beginPath(); c.arc(x, y, d / 2, 0, 6.2832); c.fill();
+        c.fillStyle = g; c.beginPath(); c.arc(x, y, d / 2, 0, TAU); c.fill();
       }
     },
     airbrush: {
       name: 'Aerógrafo', cat: 'pintura', sizeMul: 1.7, spacing: 0.05, flow: 0.1, pSize: true, pFlow: true, margin: 0.55,
       draw(c, x, y, d, f, rgb) { soft(c, x, y, d / 2, 0, rgb, f); }
     },
-    sand: {
-      name: 'Arena', cat: 'texturas', sizeMul: 1.3, spacing: 0.18, flow: 1, pSize: true, margin: 0.65,
-      draw(c, x, y, d, f, rgb) {
-        const n = Math.min(140, Math.floor(d * d / 85) + 6), k = Math.max(0.6, d / 70);
+    circle: {
+      name: 'Círculo', cat: 'pintura', sizeMul: 1, spacing: 0.28, flow: 1, pSize: true, margin: 0.7,
+      draw(c, x, y, d, f, rgb) { c.strokeStyle = rgba(rgb, f); c.lineWidth = Math.max(1, d * 0.08); c.beginPath(); c.arc(x, y, d * 0.36, 0, TAU); c.stroke(); }
+    },
+    square: {
+      name: 'Cuadrado', cat: 'pintura', sizeMul: 0.9, spacing: 0.05, flow: 1, pSize: true, margin: 0.8,
+      draw(c, x, y, d, f, rgb) { c.fillStyle = rgba(rgb, f); const h = d * 0.4; c.fillRect(x - h, y - h, h * 2, h * 2); }
+    },
+    oil: {
+      name: 'Óleo', cat: 'pintura', sizeMul: 1.1, spacing: 0.1, flow: 0.95, pSize: true, margin: 0.75,
+      begin(st, d) {
+        const n = Math.max(7, Math.min(26, Math.round(d / 3.2))); st.bristles = [];
         for (let i = 0; i < n; i++) {
-          const a = Math.random() * 6.283, r = Math.sqrt(Math.random()) * d / 2;
-          c.fillStyle = rgba(shade(rgb, (Math.random() - 0.5) * 0.3), f * (0.55 + Math.random() * 0.45));
-          c.beginPath(); c.arc(x + Math.cos(a) * r, y + Math.sin(a) * r, (0.5 + Math.random() * 1.3) * k, 0, 6.2832); c.fill();
+          const a = rnd() * TAU, r = Math.sqrt(rnd()) * d * 0.42;
+          st.bristles.push({ ox: Math.cos(a) * r, oy: Math.sin(a) * r, r: d * (0.07 + rnd() * 0.05), l: (rnd() - 0.5) * 0.42 });
+        }
+      },
+      draw(c, x, y, d, f, rgb, st) {
+        soft(c, x, y, d * 0.4, 0.9, rgb, f * 0.4);
+        (st.bristles || []).forEach((b) => { c.fillStyle = rgba(shade(rgb, b.l), f); c.beginPath(); c.arc(x + b.ox, y + b.oy, b.r, 0, TAU); c.fill(); });
+      }
+    },
+    brush: {
+      name: 'Pincel', cat: 'pintura', sizeMul: 1, spacing: 0.06, flow: 0.9, pSize: true, pFlow: false, margin: 0.6,
+      draw(c, x, y, d, f, rgb) { soft(c, x, y, d / 2, 0.72, rgb, f); }
+    },
+    spray: {
+      name: 'Pintura en aerosol', cat: 'pintura', sizeMul: 1.5, spacing: 0.12, flow: 1, pSize: true, margin: 0.7,
+      draw(c, x, y, d, f, rgb) {
+        const n = Math.min(260, Math.floor(d * d / 38) + 14), k = Math.max(0.55, d / 90);
+        for (let i = 0; i < n; i++) {
+          const a = rnd() * TAU, r = Math.pow(rnd(), 0.75) * d / 2;
+          dot(c, x + Math.cos(a) * r, y + Math.sin(a) * r, (0.5 + rnd() * 0.9) * k, rgba(rgb, f * (0.5 + rnd() * 0.5)));
+        }
+      }
+    },
+    /* ---- Mezcla ---- */
+    smudge: {
+      name: 'Difuminado', cat: 'mezcla', sizeMul: 1.2, spacing: 0.08, flow: 1, pSize: true, margin: 0.6, smudge: true,
+      draw() {}
+    },
+    mixer: {
+      name: 'Mezclador', cat: 'mezcla', sizeMul: 1, spacing: 0.06, flow: 1, pSize: true, margin: 0.6, smudge: true, smudgeAmt: 0.85, smudgePick: 0.12,
+      draw() {}
+    },
+    /* ---- Pelo / Pelaje ---- */
+    hair: {
+      name: 'Cabello liso', cat: 'pelo', sizeMul: 1.2, spacing: 0.12, flow: 0.95, pSize: true, margin: 1.3,
+      draw(c, x, y, d, f, rgb, st) {
+        const n = Math.max(6, Math.floor(d * 0.5)), base = st.ang || 0, px = Math.cos(base + 1.5708), py = Math.sin(base + 1.5708);
+        c.lineCap = 'round';
+        for (let i = 0; i < n; i++) {
+          const off = ((i + rnd()) / n - 0.5) * d * 0.95, sx = x + px * off, sy = y + py * off, len = d * (0.6 + rnd() * 0.55), bend = (rnd() - 0.5) * 0.35;
+          c.strokeStyle = rgba(shade(rgb, (rnd() - 0.5) * 0.3), f * (0.55 + rnd() * 0.45));
+          c.lineWidth = Math.max(0.7, Math.min(1.6, d / 34)) * (0.7 + rnd() * 0.6);
+          c.beginPath(); c.moveTo(sx, sy);
+          c.quadraticCurveTo(sx + Math.cos(base) * len * 0.5 + px * bend * len * 0.5, sy + Math.sin(base) * len * 0.5 + py * bend * len * 0.5, sx + Math.cos(base + bend) * len, sy + Math.sin(base + bend) * len);
+          c.stroke();
+        }
+      }
+    },
+    cozy: {
+      name: 'Pelaje Acogedor', cat: 'pelo', sizeMul: 1.2, spacing: 0.14, flow: 0.95, pSize: true, margin: 0.8,
+      draw(c, x, y, d, f, rgb) {
+        soft(c, x, y, d * 0.42, 0.35, rgb, f * 0.5);
+        const n = Math.max(8, Math.floor(d * 0.8)); c.lineCap = 'round';
+        for (let i = 0; i < n; i++) {
+          const a = rnd() * TAU, r = Math.sqrt(rnd()) * d * 0.42, sx = x + Math.cos(a) * r, sy = y + Math.sin(a) * r, len = d * (0.12 + rnd() * 0.2), b = a + (rnd() - 0.5) * 1.2;
+          c.strokeStyle = rgba(shade(rgb, (rnd() - 0.35) * 0.5), f * (0.45 + rnd() * 0.5)); c.lineWidth = Math.max(0.8, d / 20) * (0.5 + rnd() * 0.6);
+          c.beginPath(); c.moveTo(sx, sy); c.lineTo(sx + Math.cos(b) * len, sy + Math.sin(b) * len); c.stroke();
         }
       }
     },
     fur: {
-      name: 'Pelaje', cat: 'texturas', sizeMul: 1.2, spacing: 0.16, flow: 0.9, pSize: true, margin: 1.0,
+      name: 'Pelaje Peludo', cat: 'pelo', sizeMul: 1.2, spacing: 0.16, flow: 0.9, pSize: true, margin: 1.0,
       draw(c, x, y, d, f, rgb, st) {
         const n = Math.max(6, Math.floor(d * 0.55)), base = st.ang || 0;
         c.lineCap = 'round';
         for (let i = 0; i < n; i++) {
-          const a = base + (Math.random() - 0.5) * 1.5, off = (Math.random() - 0.5) * d * 0.6;
+          const a = base + (rnd() - 0.5) * 1.5, off = (rnd() - 0.5) * d * 0.6;
           const sx = x + Math.cos(base + 1.57) * off, sy = y + Math.sin(base + 1.57) * off;
-          const len = d * (0.3 + Math.random() * 0.6);
-          c.strokeStyle = rgba(shade(rgb, (Math.random() - 0.5) * 0.35), f * (0.5 + Math.random() * 0.5));
-          c.lineWidth = Math.max(0.6, Math.min(1.8, d / 28)) * (0.6 + Math.random() * 0.8);
+          const len = d * (0.3 + rnd() * 0.6);
+          c.strokeStyle = rgba(shade(rgb, (rnd() - 0.5) * 0.35), f * (0.5 + rnd() * 0.5));
+          c.lineWidth = Math.max(0.6, Math.min(1.8, d / 28)) * (0.6 + rnd() * 0.8);
           c.beginPath(); c.moveTo(sx, sy);
           c.quadraticCurveTo(sx + Math.cos(a + 0.4) * len * 0.55, sy + Math.sin(a + 0.4) * len * 0.55, sx + Math.cos(a) * len, sy + Math.sin(a) * len);
           c.stroke();
         }
+      }
+    },
+    /* ---- Efectos ---- */
+    sand: {
+      name: 'Arena', cat: 'efectos', sizeMul: 1.3, spacing: 0.18, flow: 1, pSize: true, margin: 0.65,
+      draw(c, x, y, d, f, rgb) {
+        const n = Math.min(140, Math.floor(d * d / 85) + 6), k = Math.max(0.6, d / 70);
+        for (let i = 0; i < n; i++) {
+          const a = rnd() * TAU, r = Math.sqrt(rnd()) * d / 2;
+          c.fillStyle = rgba(shade(rgb, (rnd() - 0.5) * 0.3), f * (0.55 + rnd() * 0.45));
+          c.beginPath(); c.arc(x + Math.cos(a) * r, y + Math.sin(a) * r, (0.5 + rnd() * 1.3) * k, 0, TAU); c.fill();
+        }
+      }
+    },
+    glitter: {
+      name: 'Diamantina', cat: 'efectos', sizeMul: 1.4, spacing: 0.22, flow: 1, pSize: true, margin: 0.75,
+      draw(c, x, y, d, f, rgb) {
+        const n = Math.min(110, Math.floor(d * d / 90) + 5), k = Math.max(1, d / 42);
+        for (let i = 0; i < n; i++) {
+          const a = rnd() * TAU, r = Math.sqrt(rnd()) * d / 2, px = x + Math.cos(a) * r, py = y + Math.sin(a) * r;
+          const col = hueRot(shade(rgb, (rnd() - 0.3) * 0.8), (rnd() - 0.5) * 50);
+          if (rnd() < 0.3) {
+            const s = (2 + rnd() * 3) * k; c.fillStyle = rgba(shade(col, 0.7), f);
+            c.beginPath(); c.moveTo(px, py - s); c.quadraticCurveTo(px, py, px + s, py); c.quadraticCurveTo(px, py, px, py + s); c.quadraticCurveTo(px, py, px - s, py); c.quadraticCurveTo(px, py, px, py - s); c.fill();
+          } else dot(c, px, py, (0.5 + rnd() * 1.1) * k, rgba(col, f * (0.6 + rnd() * 0.4)));
+        }
+      }
+    },
+    stars: {
+      name: 'Estrellas', cat: 'efectos', sizeMul: 1.4, spacing: 0.45, flow: 1, pSize: true, margin: 0.9,
+      draw(c, x, y, d, f, rgb) {
+        const k = 1 + Math.floor(rnd() * 2);
+        for (let i = 0; i < k; i++) {
+          const a = rnd() * TAU, r = rnd() * d * 0.5;
+          c.fillStyle = rgba(shade(rgb, (rnd() - 0.4) * 0.5), f);
+          star5(c, x + Math.cos(a) * r, y + Math.sin(a) * r, d * (0.1 + rnd() * 0.17), rnd() * 1.2);
+        }
+      }
+    },
+    laser: {
+      name: 'Láser', cat: 'efectos', sizeMul: 0.55, spacing: 0.04, flow: 1, pSize: true, margin: 1.7,
+      draw(c, x, y, d, f, rgb, st) {
+        const a = (st.ang || 0) + 1.5708, j = (rnd() - 0.5) * d * 0.35; x += Math.cos(a) * j; y += Math.sin(a) * j;
+        soft(c, x, y, d * 0.6, 0, rgb, f * 0.45); soft(c, x, y, d * 0.26, 0.6, shade(rgb, 0.55), f); soft(c, x, y, d * 0.11, 0.7, [255, 255, 255], f);
+      }
+    },
+    nebula: {
+      name: 'Nebulosa', cat: 'efectos', sizeMul: 1.6, spacing: 0.16, flow: 1, pSize: true, margin: 1.0,
+      draw(c, x, y, d, f, rgb) {
+        for (let i = 0; i < 3; i++) {
+          const a = rnd() * TAU, r = rnd() * d * 0.28, col = hueRot(rgb, (i - 1) * 38 + (rnd() - 0.5) * 14);
+          soft(c, x + Math.cos(a) * r, y + Math.sin(a) * r, d * (0.32 + rnd() * 0.2), 0, col, f * 0.3);
+        }
+        if (rnd() < 0.5) { const a = rnd() * TAU, r = rnd() * d * 0.45; dot(c, x + Math.cos(a) * r, y + Math.sin(a) * r, Math.max(0.6, d * 0.012 + rnd()), rgba([255, 255, 255], f * 0.9)); }
       }
     },
     neon: {
@@ -248,23 +487,143 @@
         const R = d * 0.9, g = c.createRadialGradient(x, y, 0, x, y, R);
         g.addColorStop(0, rgba([255, 255, 255], f)); g.addColorStop(0.22, rgba(shade(rgb, 0.35), f * 0.95));
         g.addColorStop(0.55, rgba(rgb, f * 0.35)); g.addColorStop(1, rgba(rgb, 0));
-        c.fillStyle = g; c.beginPath(); c.arc(x, y, R, 0, 6.2832); c.fill();
+        c.fillStyle = g; c.beginPath(); c.arc(x, y, R, 0, TAU); c.fill();
       }
     },
-    stars: {
-      name: 'Estrellas', cat: 'efectos', sizeMul: 1.4, spacing: 0.45, flow: 1, pSize: true, margin: 0.9,
+    plasma: {
+      name: 'Plasma', cat: 'efectos', sizeMul: 1.1, spacing: 0.07, flow: 1, pSize: true, margin: 1.3,
+      draw(c, x, y, d, f, rgb, st) {
+        soft(c, x, y, d * 0.75, 0.1, rgb, f * 0.28);
+        const base = st.ang || 0, px = Math.cos(base + 1.5708), py = Math.sin(base + 1.5708); c.lineCap = 'round';
+        for (let k = 0; k < 3; k++) {
+          const ph = rnd() * 6.28, amp = d * (0.18 + rnd() * 0.2), w = d * (0.9 + rnd() * 0.6);
+          c.strokeStyle = rgba(shade(rgb, 0.4 + rnd() * 0.4), f * (0.6 + rnd() * 0.4)); c.lineWidth = Math.max(0.7, d / 26); c.beginPath();
+          for (let s = 0; s <= 10; s++) {
+            const t = s / 10 - 0.5, along = t * w, perp = Math.sin(t * 9 + ph) * amp * (1 - Math.abs(t) * 1.2);
+            const X = x + Math.cos(base) * along + px * perp, Y = y + Math.sin(base) * along + py * perp; s ? c.lineTo(X, Y) : c.moveTo(X, Y);
+          }
+          c.stroke();
+        }
+        soft(c, x, y, d * 0.14, 0.5, [255, 255, 255], f * 0.8);
+      }
+    },
+    metal: {
+      name: 'Retoque metálico', cat: 'efectos', sizeMul: 1, spacing: 0.05, flow: 1, pSize: true, margin: 0.6,
       draw(c, x, y, d, f, rgb) {
-        const k = 1 + Math.floor(Math.random() * 2);
-        for (let i = 0; i < k; i++) {
-          const a = Math.random() * 6.283, r = Math.random() * d * 0.5;
-          c.fillStyle = rgba(shade(rgb, (Math.random() - 0.4) * 0.5), f);
-          star5(c, x + Math.cos(a) * r, y + Math.sin(a) * r, d * (0.1 + Math.random() * 0.17), Math.random() * 1.2);
+        const r = d / 2; c.save(); c.beginPath(); c.arc(x, y, r, 0, TAU); c.clip();
+        const g = c.createLinearGradient(x, y - r, x, y + r);
+        g.addColorStop(0, rgba(shade(rgb, -0.5), f)); g.addColorStop(0.3, rgba(shade(rgb, 0.15), f)); g.addColorStop(0.42, rgba(shade(rgb, 0.85), f));
+        g.addColorStop(0.55, rgba(shade(rgb, -0.05), f)); g.addColorStop(1, rgba(shade(rgb, -0.55), f));
+        c.fillStyle = g; c.fillRect(x - r, y - r, d, d); c.restore();
+      }
+    },
+    splatter: {
+      name: 'Salpicadura', cat: 'efectos', sizeMul: 1.3, spacing: 0.55, flow: 1, pSize: true, margin: 1.1,
+      draw(c, x, y, d, f, rgb) {
+        const n = 3 + Math.floor(d / 12);
+        for (let i = 0; i < n; i++) {
+          const a = rnd() * TAU, r = Math.sqrt(rnd()) * d * 0.5, s = Math.max(0.7, d * (0.015 + rnd() * rnd() * 0.11)), px = x + Math.cos(a) * r, py = y + Math.sin(a) * r;
+          dot(c, px, py, s, rgba(shade(rgb, (rnd() - 0.5) * 0.2), f));
+          if (s > d * 0.06) for (let k = 0; k < 3; k++) { const b = a + (rnd() - 0.5) * 0.8, rr = s * (1.3 + rnd() * 1.5); dot(c, px + Math.cos(b) * rr, py + Math.sin(b) * rr, s * 0.25, rgba(rgb, f)); }
         }
       }
     },
-    smudge: {
-      name: 'Difuminar', cat: 'mezcla', sizeMul: 1.2, spacing: 0.08, flow: 1, pSize: true, margin: 0.6, smudge: true,
-      draw() {}
+    halftone: {
+      name: 'Semitono', cat: 'efectos', sizeMul: 1.5, spacing: 0.1, flow: 1, pSize: true, margin: 0.65,
+      begin(st, d) { st.cell = Math.max(5, d * 0.16); },
+      draw(c, x, y, d, f, rgb, st) {
+        const cell = st.cell || 8, R = d / 2, X = x + st.ox, Y = y + st.oy, rh = cell * 0.866;
+        for (let j = Math.floor((Y - R) / rh); j <= Math.ceil((Y + R) / rh); j++) {
+          const off = (j & 1) * cell / 2, cy = j * rh;
+          for (let i = Math.floor((X - R - off) / cell); i <= Math.ceil((X + R - off) / cell); i++) {
+            const cx = i * cell + off, dist = Math.hypot(cx - X, cy - Y); if (dist > R) continue;
+            const rr = cell * 0.55 * Math.pow(1 - dist / R, 0.7); if (rr < 0.4) continue;
+            dot(c, cx - st.ox, cy - st.oy, rr, rgba(rgb, f));
+          }
+        }
+      }
+    },
+    knit: {
+      name: 'Tejido', cat: 'efectos', sizeMul: 1.3, spacing: 0.1, flow: 1, pSize: true, margin: 1.0,
+      begin(st, d) { st.cell = Math.max(12, d * 0.34); st.done = new Set(); },
+      draw(c, x, y, d, f, rgb, st) {
+        const cell = st.cell || 14;
+        cellsIn(st, x + st.ox, y + st.oy, d / 2, cell, false, (px, py, i, j) => {
+          const w = cell * 0.46, h = cell * 0.5, tone = (((i * 7 + j * 3) % 5) - 2) * 0.05;
+          c.lineCap = 'round'; c.lineJoin = 'round';
+          c.lineWidth = cell * 0.3; c.strokeStyle = rgba(shade(rgb, -0.18 + tone), f);
+          c.beginPath(); c.moveTo(px - w, py - h); c.lineTo(px, py + h * 0.7); c.lineTo(px + w, py - h); c.stroke();
+          c.lineWidth = cell * 0.1; c.strokeStyle = rgba(shade(rgb, 0.4 + tone), f * 0.9);
+          c.beginPath(); c.moveTo(px - w, py - h); c.lineTo(px, py + h * 0.7); c.lineTo(px + w, py - h); c.stroke();
+        });
+      }
+    },
+    /* ---- Texturas ---- */
+    steel: texBrush('Acero sucio', 'steel'),
+    brushed: texBrush('Aluminio', 'brushed'),
+    crumple: texBrush('Arrugado', 'crumple'),
+    geo: texBrush('Geométrico', 'geo'),
+    graphite: texBrush('Grafito', 'graphite', { sizeMul: 1, flow: 0.9 }),
+    concrete: texBrush('Hormigón', 'concrete'),
+    wood: texBrush('Madera', 'wood'),
+    modern: texBrush('Moderno', 'modern'),
+    planks: texBrush('Paneles de madera', 'planks'),
+    snake: texBrush('Serpentino', 'snake'),
+    weave: texBrush('Tela', 'weave'),
+    /* ---- Patrones ---- */
+    shells: {
+      name: 'Conchas', cat: 'patrones', sizeMul: 1.8, spacing: 0.1, flow: 1, pSize: true, margin: 1.0, begin: patBegin,
+      draw(c, x, y, d, f, rgb, st) {
+        const cell = st.cell || 20;
+        cellsIn(st, x + st.ox, y + st.oy, d / 2 + cell * 0.18, cell, true, (px, py) => shell(c, px, py, cell * 0.5, rgba(shade(rgb, 0.12), f), rgba(shade(rgb, -0.4), f), false));
+      }
+    },
+    shellsInv: {
+      name: 'Conchas invertidas', cat: 'patrones', sizeMul: 1.8, spacing: 0.1, flow: 1, pSize: true, margin: 1.0, begin: patBegin,
+      draw(c, x, y, d, f, rgb, st) {
+        const cell = st.cell || 20;
+        cellsIn(st, x + st.ox, y + st.oy, d / 2 + cell * 0.18, cell, true, (px, py) => {
+          dot(c, px, py, cell * 0.5, rgba(shade(rgb, -0.1), f * 0.55));
+          shell(c, px, py, cell * 0.44, rgba(shade(rgb, -0.3), f), rgba(shade(rgb, 0.55), f), true);
+        });
+      }
+    },
+    sea: {
+      name: 'Dibujo marino', cat: 'patrones', sizeMul: 1.8, spacing: 0.1, flow: 1, pSize: true, margin: 1.0, begin: patBegin,
+      draw(c, x, y, d, f, rgb, st) {
+        const cell = st.cell || 20;
+        cellsIn(st, x + st.ox, y + st.oy, d / 2 + cell * 0.18, cell, true, (px, py, i, j) => {
+          const s = cell * 0.48, kind = (((i * 7 + j * 13) % 3) + 3) % 3, fl = (i + j) & 1 ? -1 : 1;
+          c.save(); c.translate(px, py); c.scale(fl, 1); c.lineCap = 'round';
+          if (kind === 0) {
+            c.fillStyle = rgba(shade(rgb, 0.1), f); c.beginPath(); c.ellipse(0, 0, s * 0.62, s * 0.34, 0, 0, TAU); c.fill();
+            c.beginPath(); c.moveTo(s * 0.5, 0); c.lineTo(s * 0.95, -s * 0.32); c.lineTo(s * 0.95, s * 0.32); c.closePath(); c.fill();
+            dot(c, -s * 0.32, -s * 0.06, Math.max(0.8, s * 0.07), rgba(shade(rgb, -0.6), f));
+          } else if (kind === 1) {
+            c.strokeStyle = rgba(shade(rgb, -0.2), f); c.lineWidth = Math.max(1, s * 0.13);
+            for (let k = 0; k < 2; k++) { c.beginPath(); for (let u = 0; u <= 12; u++) { const xx = (u / 12 - 0.5) * s * 1.7, yy = (k - 0.5) * s * 0.55 + Math.sin(u / 12 * 6.28 * 1.5) * s * 0.14; u ? c.lineTo(xx, yy) : c.moveTo(xx, yy); } c.stroke(); }
+          } else {
+            c.fillStyle = rgba(shade(rgb, 0.25), f); star5(c, 0, 0, s * 0.62, 0.2); dot(c, 0, 0, Math.max(0.8, s * 0.1), rgba(shade(rgb, -0.4), f));
+          }
+          c.restore();
+        });
+      }
+    },
+    floral: {
+      name: 'Floral', cat: 'patrones', sizeMul: 1.8, spacing: 0.1, flow: 1, pSize: true, margin: 1.0, begin: patBegin,
+      draw(c, x, y, d, f, rgb, st) {
+        const cell = st.cell || 20;
+        cellsIn(st, x + st.ox, y + st.oy, d / 2 + cell * 0.18, cell, true, (px, py, i, j) => {
+          const s = cell * 0.5;
+          if (((i + j) & 1) === 0) {
+            c.fillStyle = rgba(shade(rgb, -0.45), f);
+            for (let k = 0; k < 2; k++) { c.beginPath(); c.ellipse(px + (k ? 1 : -1) * s * 0.5, py + s * 0.45, s * 0.32, s * 0.14, (k ? -1 : 1) * 0.5, 0, TAU); c.fill(); }
+          }
+          c.fillStyle = rgba(shade(rgb, 0.18), f);
+          for (let k = 0; k < 5; k++) { const a = k * 1.2566 - 1.5708; c.beginPath(); c.ellipse(px + Math.cos(a) * s * 0.4, py + Math.sin(a) * s * 0.4, s * 0.3, s * 0.16, a, 0, TAU); c.fill(); }
+          dot(c, px, py, s * 0.2, rgba(shade(rgb, -0.4), f));
+        });
+      }
     },
     eraser: {
       name: 'Goma', cat: 'oculto', sizeMul: 1.2, spacing: 0.05, flow: 1, pSize: true, margin: 0.6,
@@ -302,6 +661,7 @@
     diam(p) { return Math.max(1, this.size * this.def.sizeMul * (this.def.pSize ? 0.3 + 0.7 * p : 1)); }
     begin(x, y, p) {
       this.started = true; this.lx = x; this.ly = y; this.lp = p; this.carry = 0;
+      this.st.ox = 0; this.st.oy = 0;
       if (this.def.begin) this.def.begin(this.st, this.diam(p));
       if (this.def.smudge) this.initSmudge(x, y, p);
       else this.stamp(x, y, p);
@@ -329,12 +689,14 @@
       sctx.setTransform(1, 0, 0, 1, 0, 0);
       sctx.globalCompositeOperation = 'source-over'; sctx.globalAlpha = 1;
       sctx.clearRect(0, 0, w, w);
+      this.st.ox = x0; this.st.oy = y0;
       D.draw(sctx, x - x0, y - y0, d, f, this.rgb, this.st);
       if (D.grain) {
         sctx.globalCompositeOperation = 'destination-in';
         sctx.setTransform(1, 0, 0, 1, -x0, -y0);
         sctx.fillStyle = tile(D.grain);
         sctx.fillRect(x0, y0, w, w);
+        if (TEX[D.grain]) { sctx.globalCompositeOperation = 'source-atop'; sctx.fillStyle = texTiles(D.grain).tint; sctx.fillRect(x0, y0, w, w); }
         sctx.setTransform(1, 0, 0, 1, 0, 0);
       }
       this.clipTo(x, y, x0, y0, w, w);
@@ -390,10 +752,10 @@
       sctx.fillStyle = g; sctx.fillRect(0, 0, s, s);
       this.clipTo(x, y, x0, y0, s, s);
       this.note(x0, y0, s, s);
-      const t = this.t; t.globalAlpha = Math.min(1, 0.55 * this.alpha + 0.1); t.globalCompositeOperation = 'source-over';
+      const t = this.t; t.globalAlpha = Math.min(1, (this.def.smudgeAmt || 0.55) * this.alpha + 0.1); t.globalCompositeOperation = 'source-over';
       t.drawImage(scratch, 0, 0, s, s, x0, y0, s, s);
       t.globalAlpha = 1;
-      const b = sm.buf.getContext('2d'); b.globalAlpha = 0.4; b.drawImage(snap, 0, 0, s, s, 0, 0, s, s); b.globalAlpha = 1;
+      const b = sm.buf.getContext('2d'); b.globalAlpha = this.def.smudgePick || 0.4; b.drawImage(snap, 0, 0, s, s, 0, 0, s, s); b.globalAlpha = 1;
     }
   }
 
@@ -427,11 +789,17 @@
   }
 
   /* ================= Vista previa de pincel ================= */
+  function smudgeBg(tc, key, color, w, h) {
+    if (!DEFS[key] || !DEFS[key].smudge) return;
+    const rgb = hexToRgb(color);
+    tc.fillStyle = rgba(rgb, 1); tc.fillRect(0, 0, w, h / 2);
+    tc.fillStyle = rgba(shade(hueRot(rgb, 48), 0.2), 1); tc.fillRect(0, h / 2, w, h / 2);
+  }
   function preview(canvas, key, color, size) {
     const ctx = canvas.getContext('2d'), w = canvas.width, h = canvas.height;
     ctx.clearRect(0, 0, w, h);
     const tmp = document.createElement('canvas'); tmp.width = w; tmp.height = h;
-    const tc = tmp.getContext('2d');
+    const tc = tmp.getContext('2d'); smudgeBg(tc, key, color, w, h);
     const s = new Stroke({ key, color, size, target: tc, alpha: 1 });
     const n = 60;
     for (let i = 0; i <= n; i++) {
@@ -442,6 +810,21 @@
     ctx.drawImage(tmp, 0, 0);
   }
 
+  // Icono pequeño del pincel: un trazo corto en diagonal.
+  function tip(canvas, key, color, size) {
+    const ctx = canvas.getContext('2d'), w = canvas.width, h = canvas.height;
+    ctx.clearRect(0, 0, w, h);
+    const tmp = document.createElement('canvas'); tmp.width = w; tmp.height = h;
+    smudgeBg(tmp.getContext('2d'), key, color, w, h);
+    const s = new Stroke({ key, color, size, target: tmp.getContext('2d'), alpha: 1 });
+    const n = 16;
+    for (let i = 0; i <= n; i++) {
+      const t = i / n, x = w * 0.2 + t * w * 0.6, y = h * 0.72 - t * h * 0.44, p = 0.45 + 0.55 * Math.sin(t * Math.PI);
+      i ? s.move(x, y, p) : s.begin(x, y, p);
+    }
+    ctx.drawImage(tmp, 0, 0);
+  }
+
   window.Regions = Regions;
-  window.Brushes = { DEFS, LIST, Stroke, fillRegion, preview, hexToRgb };
+  window.Brushes = { DEFS, LIST, Stroke, fillRegion, preview, tip, hexToRgb };
 })();

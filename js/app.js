@@ -6,7 +6,7 @@
   const KIND_LABEL = { mandala: 'Mandala', mandala1: 'Mandala fácil', mandala2: 'Mandala media', mandala3: 'Mandala difícil', garden: 'Jardín', stained: 'Vidriera', town: 'Pueblo', landscape: 'Paisaje', upload: 'Mi dibujo', photo: 'Mi foto' };
 
   /* ---------- Ajustes ---------- */
-  const DEFAULTS = { clip: 'auto', hide: false, flip: false, two: true, pen: false, vol: true, paper: true, lines: true, brushKey: 'brush', size: 34, opacity: 100, color: '#e8563f', palette: 0, favs: [], recents: ['brush', 'pencil'], colors: [] };
+  const DEFAULTS = { clip: 'auto', hide: false, flip: false, two: true, pen: false, vol: true, paper: true, lines: true, brushKey: 'brush', size: 34, opacity: 100, color: '#e8563f', palette: 0, favs: [], recents: ['brush', 'pencil'], colors: [], newGone: false };
   const st = Object.assign({}, DEFAULTS);
   try { Object.assign(st, JSON.parse(localStorage.getItem('colorea.s1') || '{}')); } catch (e) { /* sin almacenamiento */ }
   function saveSettings() { try { localStorage.setItem('colorea.s1', JSON.stringify(st)); } catch (e) { /* nada */ } }
@@ -528,15 +528,34 @@
   document.querySelectorAll('[data-close]').forEach((b) => b.addEventListener('click', closeSheets));
 
   /* ---- biblioteca de pinceles ---- */
-  const CATS = [['recientes', 'Recientes'], ['favoritos', 'Favoritos'], ['dibujo', 'Dibujo'], ['pintura', 'Pintura'], ['texturas', 'Texturas'], ['efectos', 'Efectos'], ['mezcla', 'Mezcla']];
+  const BVIEWS = [['recientes', 'Recientes'], ['favoritos', 'Favoritos'], ['nuevo', 'Nuevo']];
+  const BCATS = [['boceto', 'Boceto'], ['charcoal', 'Charcoal'], ['pintura', 'Pintura'], ['mezcla', 'Mezcla'], ['pelo', 'Pelo/Pelaje'], ['efectos', 'Efectos'], ['texturas', 'Texturas'], ['patrones', 'Patrones']];
+  const BICON = {
+    recientes: '<circle cx="12" cy="12" r="8"/><path d="M12 8v4l3 2"/>',
+    favoritos: '<path d="M12 3l2.700 5.600 6.100.8-4.500 4.200 1.200 6L12 16.700 6.500 19.600l1.200-6L3.200 9.400l6.100-.8z"/>',
+    nuevo: '<path d="M4 20l4-12 8 8z"/><path d="M13 4v2M20 8h-2M17 12l2 1M9 3l1 2"/>',
+    boceto: '<path d="M4 20l1-4L16 5l3 3L8 19z"/><path d="M14 7l3 3"/>',
+    charcoal: '<rect x="3" y="9" width="18" height="6" rx="3" transform="rotate(-45 12 12)"/>',
+    pintura: '<path d="M18 3l3 3-9 9-3-3zM9 12c-3 0-4 2-4 4 0 2-1 3-2 4 3 1 8 0 8-4"/>',
+    mezcla: '<path d="M8 13V6a1.500 1.500 0 013 0v5M11 11V4.500a1.500 1.500 0 013 0V11M14 11V6.500a1.500 1.500 0 013 0V15c0 4-2 6-6 6s-5-2-6-5l-2-4a1.500 1.500 0 012.500-1.500L8 14"/>',
+    pelo: '<path d="M3 7c3-3 6 3 9 0s6 3 9 0M3 12c3-3 6 3 9 0s6 3 9 0M3 17c3-3 6 3 9 0s6 3 9 0"/>',
+    efectos: '<ellipse cx="12" cy="12" rx="9" ry="3.500"/><ellipse cx="12" cy="12" rx="9" ry="3.500" transform="rotate(60 12 12)"/><ellipse cx="12" cy="12" rx="9" ry="3.500" transform="rotate(120 12 12)"/>',
+    texturas: '<rect x="3" y="5" width="18" height="14" rx="1"/><path d="M3 10h18M3 15h18M9 5v5M15 10v5M9 15v4"/>',
+    patrones: '<rect x="4" y="4" width="16" height="16" rx="2"/><path d="M4 12h16M12 4v16M4 4l8 8M12 12l8 8"/>'
+  };
   let brushCat = 'recientes';
-  function openBrushSheet() { $('brushSearch').value = ''; if (!st.recents.length && brushCat === 'recientes') brushCat = 'pintura'; renderBrushes(); openSheet('brushSheet'); }
-  /* Las vistas previas de los pinceles se guardan y se pintan poco a poco: antes se calculaban todas de golpe cada vez que se abría el menú. */
-  const prevCache = new Map(); let prevQueue = [], prevBusy = false, brushTok = 0;
-  function paintPreview(cv, key, tok) {
-    const id = key + '|' + previewColor(), hit = prevCache.get(id);
+  const isBView = (k) => BVIEWS.some((v) => v[0] === k);
+  function openBrushSheet() {
+    $('brushSearch').value = '';
+    if (!st.recents.length && brushCat === 'recientes') brushCat = 'pintura';
+    openSheet('brushSheet'); renderBrushes();
+  }
+  /* Las vistas previas se guardan y se pintan solo cuando la fila se ve en pantalla. */
+  const prevCache = new Map(); let prevQueue = [], prevBusy = false, brushTok = 0, brushObs = null;
+  function paintPreview(cv, kind, key, tok) {
+    const id = kind + '|' + key + '|' + previewColor(), hit = prevCache.get(id);
     if (hit) { cv.getContext('2d').drawImage(hit, 0, 0); return; }
-    prevQueue.push({ cv, key, id, tok });
+    prevQueue.push({ cv, kind, key, id, tok });
   }
   function pumpPreviews() {
     if (prevBusy) return; prevBusy = true;
@@ -547,8 +566,8 @@
         let c = prevCache.get(it.id);
         if (!c) {
           c = document.createElement('canvas'); c.width = it.cv.width; c.height = it.cv.height;
-          try { Brushes.preview(c, it.key, previewColor(), 26); } catch (err) { /* sin vista previa */ }
-          if (prevCache.size > 160) prevCache.clear();
+          try { if (it.kind === 'tip') Brushes.tip(c, it.key, previewColor(), 20); else Brushes.preview(c, it.key, previewColor(), 26); } catch (err) { /* sin vista previa */ }
+          if (prevCache.size > 400) prevCache.clear();
           prevCache.set(it.id, c);
         }
         it.cv.getContext('2d').drawImage(c, 0, 0);
@@ -557,32 +576,107 @@
     };
     requestAnimationFrame(step);
   }
-  function renderBrushes() {
-    const tok = ++brushTok; prevQueue = [];
-    const cats = $('brushCats'); cats.innerHTML = '';
-    CATS.forEach(([k, label]) => { const b = document.createElement('button'); b.type = 'button'; b.textContent = label; b.setAttribute('aria-pressed', String(k === brushCat)); b.addEventListener('click', () => { brushCat = k; $('brushSearch').value = ''; renderBrushes(); }); cats.appendChild(b); });
-    const q = $('brushSearch').value.trim().toLowerCase();
-    let list = Brushes.LIST;
-    if (q) list = list.filter((b) => b.name.toLowerCase().includes(q));
-    else if (brushCat === 'recientes') list = st.recents.map((k) => Brushes.LIST.find((b) => b.key === k)).filter(Boolean);
-    else if (brushCat === 'favoritos') list = list.filter((b) => st.favs.includes(b.key));
-    else list = list.filter((b) => b.cat === brushCat);
-    const wrap = $('brushList'); wrap.innerHTML = '';
-    if (!list.length) { const p = document.createElement('p'); p.className = 'empty'; p.textContent = brushCat === 'favoritos' && !q ? 'Marca con la estrella los pinceles que más uses.' : 'No hay pinceles aquí todavía.'; wrap.appendChild(p); return; }
-    list.forEach((b) => {
-      const row = document.createElement('div'); row.className = 'brush-item'; row.setAttribute('role', 'button'); row.tabIndex = 0; row.setAttribute('aria-pressed', String(b.key === st.brushKey && tool !== 'erase'));
-      const name = document.createElement('b'); name.textContent = b.name;
-      const cv = document.createElement('canvas'); cv.width = 300; cv.height = 80; cv.setAttribute('aria-hidden', 'true');
-      const star = document.createElement('button'); star.type = 'button'; star.className = 'star'; star.setAttribute('aria-label', 'Favorito'); star.setAttribute('aria-pressed', String(st.favs.includes(b.key)));
-      star.innerHTML = '<svg viewBox="0 0 24 24"><path d="M12 3l2.700 5.600 6.100.8-4.500 4.200 1.200 6L12 16.700 6.500 19.600l1.200-6L3.200 9.400l6.100-.8z"/></svg>';
-      star.addEventListener('click', (e) => { e.stopPropagation(); const i = st.favs.indexOf(b.key); if (i >= 0) st.favs.splice(i, 1); else st.favs.push(b.key); saveSettings(); renderBrushes(); });
-      const pick = () => { st.brushKey = b.key; st.recents = [b.key].concat(st.recents.filter((k) => k !== b.key)).slice(0, 6); saveSettings(); setTool('brush'); closeSheets(); };
-      row.addEventListener('click', pick); row.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); pick(); } });
-      row.appendChild(name); row.appendChild(cv); row.appendChild(star); wrap.appendChild(row);
-      paintPreview(cv, b.key, tok);
+  const byName = (a, b) => a.name.localeCompare(b.name, 'es');
+  function brushRow(b, tok) {
+    const row = document.createElement('div'); row.className = 'brush-item'; row.setAttribute('role', 'button'); row.tabIndex = 0; row.setAttribute('aria-pressed', String(b.key === st.brushKey && tool !== 'erase'));
+    const box = document.createElement('span'); box.className = 'tipbox';
+    const tcv = document.createElement('canvas'); tcv.width = 96; tcv.height = 96; tcv.className = 'tip'; tcv.setAttribute('aria-hidden', 'true'); box.appendChild(tcv);
+    if (b.isNew && !st.newGone) { const n = document.createElement('i'); n.className = 'newtag'; n.textContent = 'Nuevo'; box.appendChild(n); }
+    const name = document.createElement('b'); name.textContent = b.name;
+    const cv = document.createElement('canvas'); cv.width = 300; cv.height = 80; cv.className = 'prev'; cv.setAttribute('aria-hidden', 'true');
+    const star = document.createElement('button'); star.type = 'button'; star.className = 'star'; star.setAttribute('aria-label', 'Favorito'); star.setAttribute('aria-pressed', String(st.favs.includes(b.key)));
+    star.innerHTML = '<svg viewBox="0 0 24 24"><path d="M12 3l2.700 5.600 6.100.8-4.500 4.200 1.200 6L12 16.700 6.500 19.600l1.200-6L3.200 9.400l6.100-.8z"/></svg>';
+    star.addEventListener('click', (e) => {
+      e.stopPropagation(); const i = st.favs.indexOf(b.key); if (i >= 0) st.favs.splice(i, 1); else st.favs.push(b.key);
+      saveSettings(); star.setAttribute('aria-pressed', String(st.favs.includes(b.key))); if (brushCat === 'favoritos' && !$('brushSearch').value.trim()) renderBrushes();
     });
-    pumpPreviews();
+    const pick = () => { st.brushKey = b.key; st.recents = [b.key].concat(st.recents.filter((k) => k !== b.key)).slice(0, 6); saveSettings(); setTool('brush'); closeSheets(); };
+    row.addEventListener('click', pick); row.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); pick(); } });
+    row.appendChild(box); row.appendChild(name); row.appendChild(cv); row.appendChild(star);
+    row._paint = () => { paintPreview(tcv, 'tip', b.key, tok); paintPreview(cv, 'prev', b.key, tok); pumpPreviews(); };
+    return row;
   }
+  function brushSection(label, id, action) {
+    const h = document.createElement('h5'); h.className = 'bsec'; h.id = id; const t = document.createElement('span'); t.textContent = label; h.appendChild(t);
+    if (action) { const a = document.createElement('button'); a.type = 'button'; a.textContent = action[0]; a.addEventListener('click', action[1]); h.appendChild(a); }
+    return h;
+  }
+  function brushEmpty(title, text) {
+    const d = document.createElement('div'); d.className = 'bempty';
+    d.innerHTML = '<svg viewBox="0 0 120 90" aria-hidden="true"><path d="M20 20l3 7 7 1-6 5 2 8-6-4-7 4 2-8-6-5 7-1z"/><path d="M60 10l5 11 12 2-9 8 3 12-11-7-11 7 3-12-9-8 12-2z"/><path d="M98 30l3 6 6 1-5 4 1 6-5-3-6 3 1-6-5-4 6-1z"/><path d="M30 78c18-18 42-26 74-24M34 82c18-16 40-24 70-21" /></svg><h3></h3><p></p>';
+    d.querySelector('h3').textContent = title; d.querySelector('p').textContent = text; return d;
+  }
+  function markTabs() {
+    document.querySelectorAll('#brushCats button').forEach((b) => b.setAttribute('aria-pressed', String(!$('brushSearch').value.trim() && b.dataset.k === brushCat)));
+  }
+  function scrollToSec(k, smooth) {
+    const wrap = $('brushList'), el = $('bsec-' + k); if (!el) return;
+    const top = el.getBoundingClientRect().top - wrap.getBoundingClientRect().top + wrap.scrollTop - 6;
+    wrap.scrollTo({ top, behavior: smooth ? 'smooth' : 'auto' });
+  }
+  function renderBrushes() {
+    const tok = ++brushTok; prevQueue = []; if (brushObs) { brushObs.disconnect(); brushObs = null; }
+    const q = $('brushSearch').value.trim().toLowerCase(), wrap = $('brushList'), all = Brushes.LIST;
+    const showNew = !st.newGone && all.some((b) => b.isNew);
+    if (brushCat === 'nuevo' && !showNew) brushCat = 'pintura';
+    // pestañas
+    const tabs = $('brushCats'); tabs.innerHTML = '';
+    BVIEWS.filter(([k]) => k !== 'nuevo' || showNew).concat([['_sep', '']], BCATS).forEach(([k, label]) => {
+      if (k === '_sep') { const s = document.createElement('div'); s.className = 'tabsep'; tabs.appendChild(s); return; }
+      const b = document.createElement('button'); b.type = 'button'; b.dataset.k = k; b.className = isBView(k) ? 'view' : 'cat';
+      b.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true">' + BICON[k] + '</svg><span></span>'; b.querySelector('span').textContent = label;
+      b.addEventListener('click', () => {
+        const inList = !isBView(brushCat) && !$('brushSearch').value.trim();
+        $('brushSearch').value = '';
+        if (!isBView(k) && inList) { brushCat = k; markTabs(); scrollToSec(k, true); return; }
+        brushCat = k; renderBrushes();
+      });
+      tabs.appendChild(b);
+    });
+    wrap.innerHTML = ''; wrap.scrollTop = 0;
+    const rows = [];
+    const add = (b) => { const r = brushRow(b, tok); rows.push(r); wrap.appendChild(r); };
+    if (q) {
+      all.filter((b) => b.name.toLowerCase().includes(q)).sort(byName).forEach(add);
+      if (!rows.length) wrap.appendChild(brushEmpty('Nada con ese nombre', 'Prueba con otra palabra: carbón, pelo, madera…'));
+    } else if (brushCat === 'recientes') {
+      wrap.appendChild(brushSection('Recientes', 'bsec-recientes'));
+      st.recents.map((k) => all.find((b) => b.key === k)).filter(Boolean).forEach(add);
+      if (!rows.length) wrap.appendChild(brushEmpty('Aún no has usado ninguno', 'Aquí aparecerán los pinceles que uses.'));
+    } else if (brushCat === 'favoritos') {
+      wrap.appendChild(brushSection('Favoritos', 'bsec-favoritos'));
+      all.filter((b) => st.favs.includes(b.key)).sort(byName).forEach(add);
+      if (!rows.length) wrap.appendChild(brushEmpty('Guarda tus pinceles favoritos', 'Toca la ★ en cualquier pincel para añadirlo aquí.'));
+    } else if (brushCat === 'nuevo') {
+      wrap.appendChild(brushSection('Nuevo', 'bsec-nuevo', ['Descartar', () => { st.newGone = true; saveSettings(); brushCat = 'pintura'; renderBrushes(); }]));
+      all.filter((b) => b.isNew).sort(byName).forEach(add);
+    } else {
+      BCATS.forEach(([k, label]) => {
+        wrap.appendChild(brushSection(label, 'bsec-' + k));
+        all.filter((b) => b.cat === k).sort(byName).forEach(add);
+      });
+    }
+    markTabs();
+    if (!q && !isBView(brushCat)) requestAnimationFrame(() => scrollToSec(brushCat, false));
+    if ('IntersectionObserver' in window) {
+      brushObs = new IntersectionObserver((es) => { es.forEach((e) => { if (e.isIntersecting) { brushObs && brushObs.unobserve(e.target); e.target._paint && e.target._paint(); } }); }, { root: wrap, rootMargin: '160px' });
+      rows.forEach((r) => brushObs.observe(r));
+    } else rows.forEach((r) => r._paint());
+  }
+  // el pestañero sigue a lo que se ve al desplazar la lista
+  (function () {
+    const wrap = $('brushList'); let busy = false;
+    wrap.addEventListener('scroll', () => {
+      if (busy || isBView(brushCat) || $('brushSearch').value.trim()) return; busy = true;
+      requestAnimationFrame(() => {
+        busy = false;
+        const top = wrap.getBoundingClientRect().top + 24; let cur = BCATS[0][0];
+        BCATS.forEach(([k]) => { const el = $('bsec-' + k); if (el && el.getBoundingClientRect().top <= top) cur = k; });
+        if (wrap.scrollTop + wrap.clientHeight >= wrap.scrollHeight - 4) cur = BCATS[BCATS.length - 1][0];
+        if (cur !== brushCat) { brushCat = cur; markTabs(); }
+      });
+    }, { passive: true });
+  })();
   function previewColor() { const l = hexToHsl(st.color)[2]; return l < 0.18 ? '#f4eee8' : st.color; }
   $('brushSearch').addEventListener('input', renderBrushes);
 
