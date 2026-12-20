@@ -1,6 +1,6 @@
 /* Colorea: guarda todo para que funcione sin internet.
    Cambia el número de versión cuando publiques cambios para que se actualice. */
-const CACHE = 'colorea-v5';
+const CACHE = 'colorea-v6';
 const LIB = 'colorea-lib'; // los dibujos no cambian: se guardan aparte y no se borran al actualizar la app
 const FILES = ['./', 'index.html', 'style.css', 'js/lineart.js', 'js/brushes.js', 'js/library.js', 'js/app.js', 'manifest.webmanifest', 'icon-192.png', 'icon-512.png'];
 

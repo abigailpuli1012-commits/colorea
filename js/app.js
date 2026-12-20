@@ -272,7 +272,7 @@
   // grano de papel
   (function () {
     const c = document.createElement('canvas'); c.width = c.height = 200; const x = c.getContext('2d'), id = x.createImageData(200, 200);
-    for (let i = 0; i < 200 * 200; i++) { const v = 238 + Math.random() * 17; id.data[i * 4] = v; id.data[i * 4 + 1] = v - 1; id.data[i * 4 + 2] = v - 4; id.data[i * 4 + 3] = 255; }
+    for (let i = 0; i < 200 * 200; i++) { const v = 238 + Math.random() * 17; id.data[i * 4] = 70; id.data[i * 4 + 1] = 55; id.data[i * 4 + 2] = 35; id.data[i * 4 + 3] = (255 - v) * 0.5; } // sin mezcla de capas: mucho más ligero para la tablet
     x.putImageData(id, 0, 0); $('grain').style.backgroundImage = 'url(' + c.toDataURL('image/png') + ')'; $('grain').style.backgroundSize = '200px';
   })();
 
@@ -531,7 +531,34 @@
   const CATS = [['recientes', 'Recientes'], ['favoritos', 'Favoritos'], ['dibujo', 'Dibujo'], ['pintura', 'Pintura'], ['texturas', 'Texturas'], ['efectos', 'Efectos'], ['mezcla', 'Mezcla']];
   let brushCat = 'recientes';
   function openBrushSheet() { $('brushSearch').value = ''; if (!st.recents.length && brushCat === 'recientes') brushCat = 'pintura'; renderBrushes(); openSheet('brushSheet'); }
+  /* Las vistas previas de los pinceles se guardan y se pintan poco a poco: antes se calculaban todas de golpe cada vez que se abría el menú. */
+  const prevCache = new Map(); let prevQueue = [], prevBusy = false, brushTok = 0;
+  function paintPreview(cv, key, tok) {
+    const id = key + '|' + previewColor(), hit = prevCache.get(id);
+    if (hit) { cv.getContext('2d').drawImage(hit, 0, 0); return; }
+    prevQueue.push({ cv, key, id, tok });
+  }
+  function pumpPreviews() {
+    if (prevBusy) return; prevBusy = true;
+    const step = () => {
+      const t0 = performance.now();
+      while (prevQueue.length && performance.now() - t0 < 8) {
+        const it = prevQueue.shift(); if (it.tok !== brushTok) continue;
+        let c = prevCache.get(it.id);
+        if (!c) {
+          c = document.createElement('canvas'); c.width = it.cv.width; c.height = it.cv.height;
+          try { Brushes.preview(c, it.key, previewColor(), 26); } catch (err) { /* sin vista previa */ }
+          if (prevCache.size > 160) prevCache.clear();
+          prevCache.set(it.id, c);
+        }
+        it.cv.getContext('2d').drawImage(c, 0, 0);
+      }
+      if (prevQueue.length) requestAnimationFrame(step); else prevBusy = false;
+    };
+    requestAnimationFrame(step);
+  }
   function renderBrushes() {
+    const tok = ++brushTok; prevQueue = [];
     const cats = $('brushCats'); cats.innerHTML = '';
     CATS.forEach(([k, label]) => { const b = document.createElement('button'); b.type = 'button'; b.textContent = label; b.setAttribute('aria-pressed', String(k === brushCat)); b.addEventListener('click', () => { brushCat = k; $('brushSearch').value = ''; renderBrushes(); }); cats.appendChild(b); });
     const q = $('brushSearch').value.trim().toLowerCase();
@@ -552,8 +579,9 @@
       const pick = () => { st.brushKey = b.key; st.recents = [b.key].concat(st.recents.filter((k) => k !== b.key)).slice(0, 6); saveSettings(); setTool('brush'); closeSheets(); };
       row.addEventListener('click', pick); row.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); pick(); } });
       row.appendChild(name); row.appendChild(cv); row.appendChild(star); wrap.appendChild(row);
-      try { Brushes.preview(cv, b.key, previewColor(), 26 * 1.0); } catch (err) { /* sin vista previa */ }
+      paintPreview(cv, b.key, tok);
     });
+    pumpPreviews();
   }
   function previewColor() { const l = hexToHsl(st.color)[2]; return l < 0.18 ? '#f4eee8' : st.color; }
   $('brushSearch').addEventListener('input', renderBrushes);
