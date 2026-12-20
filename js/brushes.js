@@ -659,6 +659,22 @@
     return (D._same = same);
   }
 
+  /* Pinceles con azar (pelo, pelaje, aerosol, brillos…): se guardan varias versiones de cada sello y se elige una al azar.
+     Así siguen viéndose irregulares, pero ya no hay que dibujar decenas de pelos en cada sello. */
+  const POOL = new Map();
+  const NV = 5, NA = 12;
+  /* Los lienzos pequeños se reutilizan: crear y soltar cientos hace que el iPad se quede sin memoria de dibujo y deje de pintar. */
+  const FREE = new Map();
+  function getCanvas(w) {
+    const a = FREE.get(w);
+    if (a && a.length) { const c = a.pop(); c.getContext('2d').clearRect(0, 0, w, w); return c; }
+    const c = document.createElement('canvas'); c.width = c.height = w; return c;
+  }
+  function freeCanvases(list) {
+    list.forEach((e) => { const w = e.c.width; let a = FREE.get(w); if (!a) FREE.set(w, a = []); if (a.length < 24) a.push(e.c); });
+  }
+  const stampSize = (dq, margin) => Math.ceil((Math.ceil(dq * margin) + 4) * 2 / 16) * 16;
+
   class Stroke {
     /* opts: key,color,size,target,op,alpha,mask(canvas|null),reg,regionMode('auto'|'adv'|null),label,W,H */
     constructor(o) {
@@ -671,7 +687,7 @@
       this.carry = 0; this.started = false; this.bb = null;
       this.minStep = o.minStep || 0.7; // en tablet se separan un poco más las pinceladas: menos trabajo, mismo aspecto
       this.stepMul = 1; // la app lo sube si la tablet va justa, para que nunca se atasque
-      this.same = isCacheable(o.key); this.sc = new Map(); this.scPx = 0; this.hit = 0; this.miss = 0; this.dirty = null;
+      this.same = isCacheable(o.key); this.pool = !this.same && !this.def.begin && !this.def.smudge; this.angDep = /\.ang\b/.test(String(this.def.draw)); this.sc = new Map(); this.hit = 0; this.miss = 0; this.dirty = null;
     }
     // sello ya dibujado para este tamaño, flujo y posición (a cuartos de píxel, así los bordes salen igual de nítidos)
     cached(d, f, x, y) {
@@ -683,13 +699,29 @@
       if (e) this.hit++;
       else {
         this.miss++;
-        const m = Math.ceil(dq * D.margin) + 4, w = m * 2, c = document.createElement('canvas'); c.width = c.height = w;
-        const cx = c.getContext('2d'); D.draw(cx, m + qx / Q, m + qy / Q, dq, fq, this.rgb, { ang: 0, ox: 0, oy: 0 });
-        this.scPx += w * w; if (this.scPx > 6e6) { this.sc.clear(); this.scPx = w * w; }
+        const w = stampSize(dq, D.margin), m = w / 2, c = getCanvas(w);
+        D.draw(c.getContext('2d'), m + qx / Q, m + qy / Q, dq, fq, this.rgb, { ang: 0, ox: 0, oy: 0 });
+        if (this.sc.size >= 48) { freeCanvases([...this.sc.values()]); this.sc.clear(); }
         e = { c, m }; this.sc.set(k, e);
       }
       return { c: e.c, dx: ix - e.m, dy: iy - e.m };
     }
+    pooled(d, f, x, y) {
+      const D = this.def, dq = d < 12 ? Math.round(d) : Math.round(d / 2) * 2, fq = Math.round(f * 12) / 12;
+      const ab = this.angDep ? ((Math.round((this.st.ang || 0) / (TAU / NA)) % NA) + NA) % NA : 0, v = (Math.random() * NV) | 0;
+      const k = this.o.key + '|' + this.o.color + '|' + dq + '|' + fq + '|' + ab + '|' + v;
+      let e = POOL.get(k);
+      if (e) this.hit++;
+      else {
+        this.miss++;
+        const w = stampSize(dq, D.margin), m = w / 2, c = getCanvas(w);
+        D.draw(c.getContext('2d'), m, m, dq, fq, this.rgb, { ang: ab * TAU / NA, ox: 0, oy: 0 });
+        if (POOL.size >= 140) { freeCanvases([...POOL.values()]); POOL.clear(); }
+        e = { c, m }; POOL.set(k, e);
+      }
+      return { c: e.c, dx: Math.round(x) - e.m, dy: Math.round(y) - e.m };
+    }
+    release() { freeCanvases([...this.sc.values()]); this.sc.clear(); }
     // recorta lo pintado a la zona de color de una sola vez (la máscara es de todo o nada, así que repetirlo no daña nada)
     flush() {
       const dr = this.dirty; if (!dr) return; this.dirty = null;
@@ -739,8 +771,8 @@
       const f = Math.min(1, D.flow * (D.pFlow ? 0.35 + 0.65 * p : 1));
       const m = Math.ceil(d * D.margin) + 4, w = m * 2, x0 = Math.floor(x - m), y0 = Math.floor(y - m);
       // si casi nunca se repite el mismo sello (la presión cambia sin parar), guardar sellos sale más caro que dibujarlos
-      if (this.same && this.hit + this.miss > 50 && this.miss > (this.hit + this.miss) * 0.5) this.same = false;
-      const cs = this.same ? this.cached(d, f, x, y) : null;
+      if ((this.same || this.pool) && this.hit + this.miss > 60 && this.miss > (this.hit + this.miss) * 0.5) { this.same = false; this.pool = false; }
+      const cs = this.same ? this.cached(d, f, x, y) : (this.pool ? this.pooled(d, f, x, y) : null);
       if (cs && !D.grain && this.o.regionMode !== 'adv') {
         // vía rápida: un solo dibujo por sello; el recorte a la zona se hace después, una vez por movimiento
         const px = cs.dx, py = cs.dy, t = this.t, cw = cs.c.width;

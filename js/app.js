@@ -2,7 +2,7 @@
 (function () {
   'use strict';
   const $ = (id) => document.getElementById(id);
-  const VERSION = 'v10';
+  const VERSION = 'v11';
   // En iPad/iPhone el lienzo es más pequeño (menos memoria y menos tirones); en ordenador, a máxima calidad.
   const IOS = /iPad|iPhone|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1) || /[?&]ios=1/.test(location.search);
   const DW = LineArt.DW, DH = LineArt.DH, S = IOS ? 1.5 : 2, CW = Math.round(DW * S), CH = Math.round(DH * S);
@@ -749,12 +749,12 @@
       }
       noteColorUsed(); markDirty();
     }
-    cStroke.style.opacity = '1'; void s;
+    cStroke.style.opacity = '1'; s.release();
   }
   function cancelStroke() {
     if (pending) { clearTimeout(pending.t); pending = null; }
     if (!stroke) return;
-    const bb = stroke.bb; stroke = null; mode = 'none';
+    const bb = stroke.bb; stroke.release(); stroke = null; mode = 'none';
     if (bb) { const b = bbClamp(bb); if (direct) restore(grab(preC, b)); else xStroke.clearRect(b.x, b.y, b.w, b.h); }
     cStroke.style.opacity = '1';
   }
