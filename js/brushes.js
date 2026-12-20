@@ -652,6 +652,7 @@
       this.mask = o.mask || null;
       this.st = { ang: 0 };
       this.carry = 0; this.started = false; this.bb = null;
+      this.minStep = o.minStep || 0.7; // en tablet se separan un poco más las pinceladas: menos trabajo, mismo aspecto
     }
     note(x0, y0, w, h) {
       const b = this.bb;
@@ -676,7 +677,7 @@
       while (s <= dist) {
         const t = s / dist, pp = this.lp + (p - this.lp) * t;
         this.stamp(this.lx + dx * t, this.ly + dy * t, pp);
-        s += Math.max(0.7, this.diam(pp) * this.def.spacing);
+        s += Math.max(this.minStep, this.diam(pp) * this.def.spacing);
       }
       this.carry = s - dist; this.lx = x; this.ly = y; this.lp = p;
     }

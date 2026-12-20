@@ -1,11 +1,16 @@
 /* Colorea: guarda todo para que funcione sin internet.
    Cambia el número de versión cuando publiques cambios para que se actualice. */
-const CACHE = 'colorea-v7';
+const CACHE = 'colorea-v8';
 const LIB = 'colorea-lib'; // los dibujos no cambian: se guardan aparte y no se borran al actualizar la app
 const FILES = ['./', 'index.html', 'style.css', 'js/lineart.js', 'js/brushes.js', 'js/library.js', 'js/app.js', 'manifest.webmanifest', 'icon-192.png', 'icon-512.png'];
 
 self.addEventListener('install', (e) => {
-  e.waitUntil(caches.open(CACHE).then((c) => c.addAll(FILES)).then(() => self.skipWaiting()));
+  // 'reload' se salta la memoria del navegador: siempre se baja lo último que hay publicado
+  e.waitUntil(
+    caches.open(CACHE)
+      .then((c) => Promise.all(FILES.map((f) => fetch(new Request(f, { cache: 'reload' })).then((r) => (r.ok ? c.put(f, r) : null)))))
+      .then(() => self.skipWaiting())
+  );
 });
 
 self.addEventListener('activate', (e) => {
@@ -15,6 +20,8 @@ self.addEventListener('activate', (e) => {
       .then(() => self.clients.claim())
   );
 });
+
+const withTimeout = (p, ms) => Promise.race([p, new Promise((_, rej) => setTimeout(() => rej(new Error('lento')), ms))]);
 
 self.addEventListener('fetch', (e) => {
   const req = e.request;
@@ -35,13 +42,15 @@ self.addEventListener('fetch', (e) => {
     return;
   }
 
-  // La app: primero lo guardado (abre al instante y sin internet) y, con conexión, se refresca para la próxima vez.
-  e.respondWith(
-    caches.open(CACHE).then(async (cache) => {
-      const hit = await cache.match(req, { ignoreSearch: true });
-      const net = fetch(req).then((r) => { if (r && r.ok) cache.put(req, r.clone()); return r; }).catch(() => null);
-      if (hit) { e.waitUntil(net); return hit; }
-      return (await net) || (await cache.match('index.html')) || Response.error();
-    })
-  );
+  // La app: con internet siempre la versión más nueva; sin internet (o si va muy lento), la guardada.
+  e.respondWith((async () => {
+    const cache = await caches.open(CACHE);
+    try {
+      const r = await withTimeout(fetch(req.url, { cache: 'no-cache', credentials: 'same-origin' }), 4500);
+      if (r && r.ok) cache.put(req, r.clone());
+      return r;
+    } catch (err) {
+      return (await cache.match(req, { ignoreSearch: true })) || (await cache.match('index.html')) || Response.error();
+    }
+  })());
 });

@@ -18,3 +18,12 @@ La app los guarda en segundo plano la primera vez que se abre con internet, y lu
 ## Pinceles
 47 pinceles en 11 secciones (Recientes, Favoritos, Nuevo, Boceto, Charcoal, Pintura, Mezcla, Pelo/Pelaje, Efectos, Texturas y Patrones).
 La lista es continua: tocas una sección y baja hasta ella; la sección resaltada cambia sola al desplazar. Las vistas previas se dibujan al verlas.
+
+## Versión 8 (arreglos para iPad)
+
+- El pincel de la barra izquierda abre siempre la biblioteca de pinceles (antes había que tocarlo dos veces) y ya no se cierra solo: el «click» que iOS manda después de levantar el dedo caía sobre el fondo del panel y lo cerraba.
+- En cuanto se detecta el Apple Pencil, el dedo deja de pintar (solo mueve y hace zoom con dos dedos) y las palmas grandes se ignoran.
+- En iPad/iPhone el lienzo es de 1920×1350 (en ordenador, 2560×1800): menos memoria y menos tirones. El historial de deshacer ocupa una cuarta parte.
+- Se guarda con más calma (6 s sin pintar) y nunca mientras se pinta; la biblioteca se descarga en segundo plano solo cuando estás en la galería.
+- La app ahora baja siempre la versión más nueva si hay internet y usa la guardada si no hay (o si la conexión va muy lenta). La versión se ve junto al título.
+- Ajustes → Información → «Datos técnicos en pantalla» enseña qué detecta la tablet (lápiz, dedo, toques) y cuánto tarda cada trazo. En la galería, tocar 5 veces la versión también lo activa.

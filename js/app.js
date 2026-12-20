@@ -2,11 +2,17 @@
 (function () {
   'use strict';
   const $ = (id) => document.getElementById(id);
-  const DW = LineArt.DW, DH = LineArt.DH, S = 2, CW = DW * S, CH = DH * S;
+  const VERSION = 'v8';
+  // En iPad/iPhone el lienzo es más pequeño (menos memoria y menos tirones); en ordenador, a máxima calidad.
+  const IOS = /iPad|iPhone|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1) || /[?&]ios=1/.test(location.search);
+  const DW = LineArt.DW, DH = LineArt.DH, S = IOS ? 1.5 : 2, CW = Math.round(DW * S), CH = Math.round(DH * S);
+  // Datos técnicos (se ven si se activan en Ajustes): sirven para saber qué hace de verdad la tablet.
+  const dbg = { log: [], on: false, pen: 0, touch: 0, mouse: 0, avg: 0, gap: 0 };
+  function note(t) { dbg.log.push(t); if (dbg.log.length > 8) dbg.log.shift(); }
   const KIND_LABEL = { mandala: 'Mandala', mandala1: 'Mandala fácil', mandala2: 'Mandala media', mandala3: 'Mandala difícil', garden: 'Jardín', stained: 'Vidriera', town: 'Pueblo', landscape: 'Paisaje', upload: 'Mi dibujo', photo: 'Mi foto' };
 
   /* ---------- Ajustes ---------- */
-  const DEFAULTS = { clip: 'auto', hide: false, flip: false, two: true, pen: false, vol: true, paper: true, lines: true, brushKey: 'brush', size: 34, opacity: 100, color: '#e8563f', palette: 0, favs: [], recents: ['brush', 'pencil'], colors: [], newGone: false };
+  const DEFAULTS = { clip: 'auto', hide: false, flip: false, two: true, pen: false, vol: true, paper: true, lines: true, brushKey: 'brush', size: 34, opacity: 100, color: '#e8563f', palette: 0, favs: [], recents: ['brush', 'pencil'], colors: [], newGone: false, penAuto: false, hud: false };
   const st = Object.assign({}, DEFAULTS);
   try { Object.assign(st, JSON.parse(localStorage.getItem('colorea.s1') || '{}')); } catch (e) { /* sin almacenamiento */ }
   function saveSettings() { try { localStorage.setItem('colorea.s1', JSON.stringify(st)); } catch (e) { /* nada */ } }
@@ -264,7 +270,7 @@
   [cColor, cStroke, cLines].forEach((c) => { c.width = CW; c.height = CH; });
   const xColor = cColor.getContext('2d'), xStroke = cStroke.getContext('2d'), xLines = cLines.getContext('2d');
   const maskC = document.createElement('canvas');
-  const preC = document.createElement('canvas'); preC.width = CW; preC.height = CH; const xPre = preC.getContext('2d');
+  const preC = document.createElement('canvas'); preC.width = 1; preC.height = 1; const xPre = preC.getContext('2d'); // se agranda la primera vez que hace falta
   let reg = null, work = null, linesBlob = null, dirty = false, saveT = 0, opening = false;
   const view = { tx: 0, ty: 0, s: 1, fit: 1, touched: false };
   let tool = 'brush', prevTool = 'brush';
@@ -300,7 +306,7 @@
   window.addEventListener('resize', () => { if (!editor.classList.contains('hidden')) { if (!view.touched) fitView(); else { clampView(); applyView(); } layoutSliders(); renderSwatches(); } });
 
   /* ---- historial de deshacer ---- */
-  const undoS = [], redoS = []; let budget = 0; const MAXPX = 60e6;
+  const undoS = [], redoS = []; let budget = 0; const MAXPX = 14e6;
   function bbClamp(bb) {
     const x0 = clamp(Math.floor(bb.x0) - 3, 0, CW - 1), y0 = clamp(Math.floor(bb.y0) - 3, 0, CH - 1);
     const x1 = clamp(Math.ceil(bb.x1) + 3, 1, CW), y1 = clamp(Math.ceil(bb.y1) + 3, 1, CH);
@@ -319,7 +325,11 @@
   $('btnUndo').addEventListener('click', undo); $('btnRedo').addEventListener('click', redo);
 
   /* ---- guardado ---- */
-  function markDirty() { dirty = true; clearTimeout(saveT); saveT = setTimeout(saveWork, 2500); }
+  function markDirty() { dirty = true; clearTimeout(saveT); saveT = setTimeout(trySave, 6000); }
+  // no se guarda mientras estás pintando: guardar congela unos instantes
+  function trySave() { if (stroke || mode === 'stroke' || mode === 'pending' || mode === 'pinch') { saveT = setTimeout(trySave, 3000); return; } saveWork(); }
+  document.addEventListener('visibilitychange', () => { if (document.hidden && dirty && work) saveWork(); });
+  window.addEventListener('pagehide', () => { if (dirty && work) saveWork(); });
   async function saveWork() {
     clearTimeout(saveT); if (!dirty || !work) return; dirty = false;
     const th = document.createElement('canvas'); th.width = 520; th.height = Math.round(520 * DH / DW);
@@ -393,7 +403,7 @@
     $('btnPick').setAttribute('aria-pressed', String(t === 'pick'));
     viewport.style.cursor = t === 'pick' ? 'copy' : 'crosshair';
   }
-  $('toolBrush').addEventListener('click', () => { if (tool === 'brush') openBrushSheet(); else setTool('brush'); });
+  $('toolBrush').addEventListener('click', () => { setTool('brush'); openBrushSheet(); });
   $('toolFill').addEventListener('click', () => setTool('fill'));
   $('toolErase').addEventListener('click', () => setTool('erase'));
   $('btnPick').addEventListener('click', () => { if (tool === 'pick') setTool(prevTool); else { prevTool = tool; setTool('pick'); } });
@@ -522,9 +532,10 @@
 
   /* ---- paneles ---- */
   const sheets = ['brushSheet', 'settingsSheet', 'paletteSheet', 'colorSheet', 'searchSheet', 'photoSheet'];
-  function openSheet(id) { closeSheets(); $('scrim').hidden = false; $(id).hidden = false; }
+  let sheetOpenedAt = 0;
+  function openSheet(id) { closeSheets(); sheetOpenedAt = performance.now(); $('scrim').hidden = false; $(id).hidden = false; note('abre ' + id); }
   function closeSheets() { $('scrim').hidden = true; sheets.forEach((s) => { $(s).hidden = true; }); }
-  $('scrim').addEventListener('click', closeSheets);
+  $('scrim').addEventListener('click', () => { if (performance.now() - sheetOpenedAt < 600) { note('scrim ignorado (recién abierto)'); return; } note('scrim cierra'); closeSheets(); });
   document.querySelectorAll('[data-close]').forEach((b) => b.addEventListener('click', closeSheets));
 
   /* ---- biblioteca de pinceles ---- */
@@ -685,11 +696,12 @@
     editor.classList.toggle('nochrome', !!st.hide); editor.classList.toggle('flip', !!st.flip); editor.classList.toggle('no-paper', !st.paper);
     $('btnShowUI').hidden = !st.hide; cLines.style.display = st.lines ? '' : 'none'; $('btnLines').setAttribute('aria-pressed', String(!!st.lines));
     document.querySelectorAll('#clipRadios button').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.v === st.clip)));
-    [['setHide', 'hide'], ['setFlip', 'flip'], ['setTwo', 'two'], ['setPen', 'pen'], ['setVol', 'vol'], ['setPaper', 'paper'], ['setLines', 'lines']].forEach(([id, k]) => { $(id).checked = !!st[k]; });
+    [['setHide', 'hide'], ['setFlip', 'flip'], ['setTwo', 'two'], ['setPen', 'pen'], ['setVol', 'vol'], ['setPaper', 'paper'], ['setLines', 'lines'], ['setHud', 'hud']].forEach(([id, k]) => { $(id).checked = !!st[k]; });
+    setHud(!!st.hud);
     layoutSliders();
   }
   document.querySelectorAll('#clipRadios button').forEach((b) => b.addEventListener('click', () => { st.clip = b.dataset.v; saveSettings(); applySettings(); }));
-  [['setHide', 'hide'], ['setFlip', 'flip'], ['setTwo', 'two'], ['setPen', 'pen'], ['setVol', 'vol'], ['setPaper', 'paper'], ['setLines', 'lines']].forEach(([id, k]) => {
+  [['setHide', 'hide'], ['setFlip', 'flip'], ['setTwo', 'two'], ['setPen', 'pen'], ['setVol', 'vol'], ['setPaper', 'paper'], ['setLines', 'lines'], ['setHud', 'hud']].forEach(([id, k]) => {
     $(id).addEventListener('change', (e) => { st[k] = e.target.checked; saveSettings(); applySettings(); if (k === 'hide' && st.hide) closeSheets(); });
   });
   $('btnSettings').addEventListener('click', () => { applySettings(); openSheet('settingsSheet'); });
@@ -699,11 +711,14 @@
 
   /* ---- Lápiz y dedo en botones y menús: el "click" sintético a veces no llega en el iPad, así que se dispara a mano al levantar ---- */
   (function penTaps() {
-    let down = null, swallow = null, swallowAt = 0;
+    let down = null, armed = false, armedAt = 0, mine = false;
     const hit = (t) => t && t.closest && t.closest('button, label, [role="button"], summary, a');
+    const nm = (t) => !t ? '-' : (t.id ? '#' + t.id : (typeof t.className === 'string' && t.className ? '.' + t.className.split(' ')[0] : (t.tagName || '?').toLowerCase()));
     document.addEventListener('pointerdown', (e) => {
-      if (e.pointerType === 'mouse') return;
+      if (e.pointerType === 'mouse') { dbg.mouse++; return; }
+      if (e.pointerType === 'pen') dbg.pen++; else dbg.touch++;
       const el = hit(e.target); down = el ? { el, x: e.clientX, y: e.clientY } : null;
+      note('toca ' + (e.pointerType === 'pen' ? 'lápiz' : 'dedo') + ' ' + nm(e.target));
     }, true);
     document.addEventListener('pointerup', (e) => {
       if (e.pointerType === 'mouse' || !down) return;
@@ -711,18 +726,22 @@
       if (Math.hypot(e.clientX - d.x, e.clientY - d.y) > 14) return; // fue un arrastre (por ejemplo, desplazar la lista), no un toque
       const up = document.elementFromPoint(e.clientX, e.clientY), el = hit(up);
       if (el !== d.el || d.el.disabled) return;
-      swallow = el; swallowAt = performance.now();
-      el.click();
+      armed = true; armedAt = performance.now();
+      note('levanta → pulso ' + nm(el));
+      mine = true; try { el.click(); } finally { mine = false; }
     }, true);
-    document.addEventListener('pointercancel', () => { down = null; }, true);
+    document.addEventListener('pointercancel', () => { down = null; note('toque cancelado'); }, true);
+    // el "click" de verdad que llega después del mío se ignora, sea cual sea el sitio donde caiga (por ejemplo, el fondo del panel recién abierto)
     document.addEventListener('click', (e) => {
-      if (swallow && performance.now() - swallowAt < 600 && e.isTrusted && hit(e.target) === swallow) { e.stopImmediatePropagation(); e.preventDefault(); swallow = null; }
+      if (!mine && armed && performance.now() - armedAt < 700) { armed = false; e.stopImmediatePropagation(); e.preventDefault(); note('click repetido ignorado en ' + nm(e.target)); return; }
+      note((mine ? 'click-mío ' : 'click ') + nm(e.target));
     }, true);
   })();
 
   /* ====================== TRAZOS Y GESTOS ====================== */
   const pointers = new Map();
-  let strokePointer = null, penActive = false, penUpAt = 0, lastSeen = 0;
+  let strokePointer = null, penActive = false, penUpAt = 0, lastSeen = 0, penSeenAt = -1e9;
+  const palmLike = (e) => e.pointerType === 'touch' && Math.max(e.width || 0, e.height || 0) > 52;
   const touches = () => [...pointers.values()].filter((r) => r.pointerType === 'touch');
   function resetGestures() { cancelStroke(); pinch = null; pan = null; twoTap = null; mode = 'none'; }
   let stroke = null, strokeId = null, direct = false, pending = null, mode = 'none', pinch = null, twoTap = null, spaceDown = false, pan = null, smooth = null;
@@ -735,11 +754,12 @@
     direct = key === 'eraser' || !!def.smudge;
     const size = sizeToPage(st.size / 100) * S;
     const op = st.opacity / 100;
-    const o = { key, color: st.color, size, target: direct ? xColor : xStroke, op: key === 'eraser' ? 'destination-out' : 'source-over', alpha: direct ? op : 1, mask: null, reg, regionMode: null };
+    const o = { key, color: st.color, size, minStep: IOS ? 1.3 : 0.7, target: direct ? xColor : xStroke, op: key === 'eraser' ? 'destination-out' : 'source-over', alpha: direct ? op : 1, mask: null, reg, regionMode: null };
     if (key !== 'eraser' && st.clip !== 'free') {
       if (st.clip === 'auto') { const lab = Regions.labelAt(reg, pt.x, pt.y); if (lab) { Regions.maskCanvas(reg, lab, maskC); o.mask = maskC; } }
       else o.regionMode = 'adv';
     }
+    if (direct && preC.width !== CW) { preC.width = CW; preC.height = CH; }
     if (direct) { xPre.globalCompositeOperation = 'copy'; xPre.drawImage(cColor, 0, 0); xPre.globalCompositeOperation = 'source-over'; }
     else cStroke.style.opacity = String(op);
     stroke = new Brushes.Stroke(o); stroke.begin(pt.x, pt.y, p);
@@ -769,6 +789,7 @@
     cStroke.style.opacity = '1';
   }
   function feedStroke(e) {
+    const t0 = performance.now();
     const list = (e.getCoalescedEvents && e.getCoalescedEvents()) || [];
     const evs = list.length ? list : [e];
     evs.forEach((ev) => {
@@ -776,6 +797,7 @@
       if (ev.pointerType === 'pen') stroke.move(pt.x, pt.y, p);
       else { smooth.x += (pt.x - smooth.x) * 0.6; smooth.y += (pt.y - smooth.y) * 0.6; stroke.move(smooth.x, smooth.y, p); }
     });
+    dbg.avg = dbg.avg * 0.9 + (performance.now() - t0) * 0.1;
   }
 
   function doFill(pt) {
@@ -818,12 +840,15 @@
     lastSeen = now;
     if (e.pointerType === 'pen') {
       // el lápiz manda: se ignoran dedos y palma
-      penActive = true;
+      penActive = true; penSeenAt = now;
+      if (!st.penAuto) { st.penAuto = true; if (!st.pen) { st.pen = true; applySettings(); toast('Apple Pencil detectado: el dedo ahora solo mueve y hace zoom. Lo puedes cambiar en Ajustes.'); } saveSettings(); }
       [...pointers.entries()].forEach(([id, r]) => { if (r.pointerType !== 'pen') pointers.delete(id); });
       resetGestures();
-    } else if (e.pointerType === 'touch' && (penActive || now - penUpAt < 350)) {
+    } else if (e.pointerType === 'touch' && (penActive || now - penUpAt < 350 || palmLike(e))) {
       return; // palma apoyada mientras se dibuja
     }
+    // con el lápiz en uso, un solo dedo no hace nada (es la mano que descansa); dos dedos siguen sirviendo para zoom y mover
+    if (e.pointerType === 'touch' && st.pen && now - penSeenAt < 1500 && touches().length === 0) { e.preventDefault(); return; }
     pointers.set(e.pointerId, { clientX: e.clientX, clientY: e.clientY, pointerType: e.pointerType, t: now, moved: 0 });
     try { viewport.setPointerCapture(e.pointerId); } catch (err) { /* nada */ }
     if (e.pointerType === 'touch' && touches().length >= 2) {
@@ -861,13 +886,14 @@
 
   function onUp(e) {
     const rec = pointers.get(e.pointerId);
-    if (e.pointerType === 'pen') { penActive = false; penUpAt = performance.now(); }
+    if (e.pointerType === 'pen') { penActive = false; penUpAt = penSeenAt = performance.now(); }
     if (!rec) return;
     lastSeen = performance.now();
     const wasMode = mode;
     if (wasMode === 'pending' && pending) { clearTimeout(pending.t); const q = pending; pending = null; startStroke(toCanvas(q.e), 1, q.e); if (stroke) endStroke(); }
     else if (wasMode === 'stroke' && stroke && e.pointerId === strokePointer) { if (e.type !== 'pointercancel') feedStroke(e); endStroke(); strokePointer = null; }
     else if (wasMode === 'fill' && e.type === 'pointerup' && rec.moved < 14) doFill(toCanvas(e));
+    else if (wasMode === 'pan' && tool === 'fill' && e.pointerType === 'touch' && e.type === 'pointerup' && rec.moved < 14) doFill(toCanvas(e));
     else if (wasMode === 'pick') { if (tool === 'pick') setTool(prevTool); }
     pointers.delete(e.pointerId);
     if (pointers.size === 0) {
@@ -901,7 +927,34 @@
   /* ====================== ARRANQUE ====================== */
   document.documentElement.style.setProperty('--cur', st.color);
   buildChips(); resetFeed(); loadMine(); renderSwatches(); setColor(st.color);
-  if ('serviceWorker' in navigator && /^https?:$/.test(location.protocol) && window.top === window.self) { navigator.serviceWorker.register('sw.js').catch(() => { /* sin modo sin conexión aquí */ }); }
+  /* ---- versión y datos técnicos ---- */
+  $('ver').textContent = VERSION; $('verSet').textContent = 'Colorea ' + VERSION + (IOS ? ' · tablet' : ' · ordenador');
+  let verTaps = [];
+  $('ver').addEventListener('click', () => { const n = performance.now(); verTaps = verTaps.filter((t) => n - t < 3000); verTaps.push(n); if (verTaps.length >= 5) { verTaps = []; st.hud = !st.hud; saveSettings(); applySettings(); toast(st.hud ? 'Datos técnicos activados' : 'Datos técnicos desactivados'); } });
+  if (/[?&]hud=1/.test(location.search)) { st.hud = true; saveSettings(); }
+  let hudT = 0, hudRaf = 0, lastF = 0;
+  function setHud(on) {
+    dbg.on = on; $('hud').hidden = !on; clearInterval(hudT); cancelAnimationFrame(hudRaf);
+    if (!on) return;
+    lastF = performance.now();
+    const loop = () => { const n = performance.now(); dbg.gap = Math.max(n - lastF, dbg.gap * 0.985); lastF = n; hudRaf = requestAnimationFrame(loop); }; loop();
+    hudT = setInterval(() => {
+      $('hud').textContent = 'Colorea ' + VERSION + ' · ' + (IOS ? 'iPad' : 'ordenador') + ' · lienzo ' + CW + '×' + CH + ' · pantalla x' + (window.devicePixelRatio || 1) + '\n' +
+        'lápiz ' + dbg.pen + ' · dedo ' + dbg.touch + ' · ratón ' + dbg.mouse + ' · trazo ' + dbg.avg.toFixed(1) + ' ms/evento · mayor parada ' + Math.round(dbg.gap) + ' ms\n' +
+        'ajustes: solo lápiz=' + (st.pen ? 'sí' : 'no') + ' · recorte=' + st.clip + '\n' + dbg.log.join('\n');
+    }, 400);
+  }
+  if ('serviceWorker' in navigator && /^https?:$/.test(location.protocol) && window.top === window.self) {
+    const hadCtl = !!navigator.serviceWorker.controller; let reloaded = false;
+    navigator.serviceWorker.addEventListener('controllerchange', () => {
+      if (!hadCtl || reloaded) return; reloaded = true;
+      if (!opening && editor.classList.contains('hidden')) location.reload(); else toast('Hay una versión nueva: cierra la app y ábrela otra vez');
+    });
+    navigator.serviceWorker.register('sw.js').then((r) => {
+      r.update().catch(() => {});
+      document.addEventListener('visibilitychange', () => { if (!document.hidden) r.update().catch(() => {}); });
+    }).catch(() => { /* sin modo sin conexión aquí */ });
+  }
   window.__colorea = { openEditor, st };
 
   /* Guarda en segundo plano toda la biblioteca para que funcione sin conexión */
@@ -909,15 +962,18 @@
     if (!navigator.onLine || !('caches' in window) || !LIB.length) return;
     const urls = []; LIB.forEach((e) => { urls.push('lib/thumb/' + e.i + '.jpg'); urls.push('lib/full/' + e.i + '.png'); });
     let k = 0;
-    caches.open('colorea-lib').then((cache) => {
-      const next = async () => {
-        while (k < urls.length) {
-          const u = urls[k++];
-          try { if (await cache.match(u)) continue; const r = await fetch(u); if (r.ok) await cache.put(u, r); } catch (e) { return; }
-        }
-      };
-      next(); next();
+    caches.open('colorea-lib').then(async (cache) => {
+      while (k < urls.length) {
+        // solo trabaja cuando estás en la galería y la app está a la vista: nunca mientras pintas
+        if (document.hidden || !editor.classList.contains('hidden')) { await wait(5000); continue; }
+        const u = urls[k++];
+        try {
+          if (await cache.match(u)) { if (k % 20 === 0) await wait(20); continue; }
+          const r = await fetch(u); if (r.ok) await cache.put(u, r);
+          await wait(250);
+        } catch (e) { return; }
+      }
     });
   }
-  setTimeout(warmLibrary, 6000);
+  setTimeout(warmLibrary, 15000);
 })();
