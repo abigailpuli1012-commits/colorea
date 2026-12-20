@@ -182,3 +182,9 @@ svg { width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-width:
 .range { display: flex; align-items: center; gap: 10px; margin: 14px 0 6px; font-size: 12px; color: var(--muted); }
 .range input { flex: 1; min-width: 0; accent-color: var(--accent); height: 28px; }
 .actions { display: flex; gap: 8px; justify-content: flex-end; margin-top: 10px; }
+
+.filters { display: flex; gap: 6px 18px; flex-wrap: wrap; }
+.filters .chips { padding: 0 0 10px; }
+.filters .chip { padding: 6px 12px; font-size: 13px; background: transparent; }
+.filters .chip[aria-pressed="true"] { background: var(--surface2); border-color: var(--accent); color: var(--accent2); font-weight: 600; }
+.feed-empty { padding: 18px 2px; }

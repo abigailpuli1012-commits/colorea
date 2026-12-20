@@ -85,33 +85,73 @@
 
   /* ====================== GALERÍA ====================== */
   const grid = $('grid'), sentinel = $('sentinel'), home = $('home');
-  const feed = { filter: 'all', n: 0, queue: [], busy: false, max: 120 }; // tope: cada tarjeta es un lienzo en memoria y 400 hacían que la tablet se colgara
+  /* Categorías, dificultad (1 fácil · 2 media · 3 difícil) y estilo (i infantil · a adulto) */
+  const GCATS = [['mandala', 'Mandalas'], ['bosque', 'Bosque'], ['animales', 'Animales'], ['flores', 'Flores e insectos'], ['mar', 'Mar'], ['personas', 'Personas'], ['fantasia', 'Fantasía'], ['escenas', 'Escenas'], ['fiestas', 'Fiestas'], ['objetos', 'Objetos'], ['vidrieras', 'Vidrieras']];
+  const CAT_NAME = Object.fromEntries(GCATS);
+  const DIFF_NAME = { 1: 'Fácil', 2: 'Media', 3: 'Difícil' };
+  const KMETA = { mandala1: { c: 'mandala', d: 1, s: 'i' }, mandala2: { c: 'mandala', d: 2, s: 'a' }, mandala3: { c: 'mandala', d: 3, s: 'a' }, garden: { c: 'flores', d: 2, s: 'i' }, stained: { c: 'vidrieras', d: 2, s: 'a' }, town: { c: 'escenas', d: 3, s: 'a' }, landscape: { c: 'bosque', d: 2, s: 'i' } };
+  const LIB = window.LIB || [];
+  const feed = { filter: 'all', diff: 'all', style: 'all', n: 0, queue: [], busy: false, max: 120, lib: [], gen: [], turn: 0 }; // tope: cada tarjeta ocupa memoria y 400 hacían que la tablet se colgara
+  const feedMatch = (m) => (feed.filter === 'all' || m.c === feed.filter) && (feed.diff === 'all' || m.d === feed.diff) && (feed.style === 'all' || m.s === feed.style);
+  const shuffle = (a) => { for (let i = a.length - 1; i > 0; i--) { const j = (Math.random() * (i + 1)) | 0; [a[i], a[j]] = [a[j], a[i]]; } return a; };
 
   function buildChips() {
-    const wrap = $('chips'); wrap.innerHTML = '';
-    const add = (key, label) => {
-      const b = document.createElement('button'); b.type = 'button'; b.className = 'chip'; b.textContent = label;
-      b.setAttribute('aria-pressed', String(feed.filter === key));
-      b.addEventListener('click', () => { feed.filter = key; buildChips(); resetFeed(); });
-      wrap.appendChild(b);
+    const row = (id, items, key) => {
+      const wrap = $(id); wrap.innerHTML = '';
+      items.forEach(([val, label]) => {
+        const b = document.createElement('button'); b.type = 'button'; b.className = 'chip'; b.textContent = label;
+        b.setAttribute('aria-pressed', String(feed[key] === val));
+        b.addEventListener('click', () => { feed[key] = val; buildChips(); resetFeed(); });
+        wrap.appendChild(b);
+      });
     };
-    add('all', 'Todo');
-    LineArt.ORDER.forEach((k) => add(k, LineArt.KINDS[k].label));
+    row('chips', [['all', 'Todo']].concat(GCATS), 'filter');
+    row('chipsD', [['all', 'Cualquier dificultad'], [1, 'Fácil'], [2, 'Media'], [3, 'Difícil']], 'diff');
+    row('chipsS', [['all', 'Todos los estilos'], ['i', 'Infantil'], ['a', 'Adulto']], 'style');
   }
-  function resetFeed() { grid.innerHTML = ''; feed.n = 0; feed.queue.length = 0; addCards(8); }
+  function resetFeed() {
+    grid.innerHTML = ''; feed.n = 0; feed.queue.length = 0; feed.turn = 0;
+    const l = LIB.filter(feedMatch);
+    feed.lib = feed.filter === 'all' ? shuffle(l) : l.sort((a, b) => a.d - b.d || a.n.localeCompare(b.n));
+    feed.gen = LineArt.ORDER.filter((k) => feedMatch(KMETA[k]));
+    const empty = !feed.lib.length && !feed.gen.length;
+    $('feedEmpty').hidden = !empty; sentinel.hidden = empty;
+    addCards(8);
+  }
+  function nextItem() {
+    const haveLib = feed.lib.length > 0, haveGen = feed.gen.length > 0;
+    if (!haveLib && !haveGen) return null;
+    feed.turn++;
+    if (haveGen && (!haveLib || feed.turn % 2 === 0)) return { kind: feed.gen[(feed.turn >> 1) % feed.gen.length], seed: (Math.random() * 1e9) | 0 };
+    return { lib: feed.lib.shift() };
+  }
   function addCards(count) {
     for (let i = 0; i < count && feed.n < feed.max; i++) {
-      const kind = feed.filter === 'all' ? LineArt.ORDER[feed.n % LineArt.ORDER.length] : feed.filter;
-      const seed = (Math.random() * 1e9) | 0;
+      const it = nextItem(); if (!it) { sentinel.hidden = true; break; }
       feed.n++;
-      const card = document.createElement('button'); card.type = 'button'; card.className = 'card skeleton';
-      card.setAttribute('aria-label', 'Colorear ' + KIND_LABEL[kind]);
-      const tag = document.createElement('span'); tag.className = 'tag'; tag.textContent = LineArt.KINDS[kind].label;
-      card.appendChild(tag); grid.appendChild(card);
-      card.addEventListener('click', () => openEditor({ kind, seed }));
-      feed.queue.push({ card, kind, seed });
+      const card = document.createElement('button'); card.type = 'button'; card.className = 'card';
+      const tag = document.createElement('span'); tag.className = 'tag';
+      if (it.lib) {
+        const e = it.lib, im = new Image(); im.alt = ''; im.loading = 'lazy'; im.decoding = 'async'; im.src = 'lib/thumb/' + e.i + '.jpg';
+        card.appendChild(im); tag.textContent = e.n + ' · ' + DIFF_NAME[e.d];
+        card.setAttribute('aria-label', 'Colorear ' + e.n + ', dificultad ' + DIFF_NAME[e.d].toLowerCase());
+        card.addEventListener('click', () => openLib(e));
+        card.appendChild(tag); grid.appendChild(card);
+      } else {
+        card.className = 'card skeleton'; const m = KMETA[it.kind];
+        card.setAttribute('aria-label', 'Colorear ' + KIND_LABEL[it.kind]);
+        tag.textContent = LineArt.KINDS[it.kind].label + ' · ' + DIFF_NAME[m.d];
+        card.appendChild(tag); grid.appendChild(card);
+        card.addEventListener('click', () => openEditor({ kind: it.kind, seed: it.seed }));
+        feed.queue.push({ card, kind: it.kind, seed: it.seed });
+      }
     }
     pump();
+  }
+  async function openLib(e) {
+    if (opening) return;
+    try { const im = await loadRemote('lib/full/' + e.i + '.png'); openEditor({ kind: 'lib', label: e.n, art: bigCanvas(im) }); }
+    catch (err) { toast('Este dibujo aún no está guardado: ábrelo una vez con internet.'); }
   }
   async function pump() {
     if (feed.busy) return; feed.busy = true;
@@ -190,52 +230,27 @@
   $('photoGo').addEventListener('click', () => { if (!photo) return; const art = photo.art; const cr = photo.credit; closeSheets(); openEditor({ kind: 'photo', art: bigCanvas(art) }); if (cr) setTimeout(() => toast('Foto: ' + cr), 1200); });
   $('photoOther').addEventListener('click', () => { photo = null; openSheet('searchSheet'); });
 
-  /* ---------- Buscar fotos libres ---------- */
-  const SUGGEST = ['gato', 'perro', 'mariposa', 'caballo', 'flores', 'faro', 'velero', 'pájaro', 'tigre', 'casa de campo', 'montañas', 'elefante'];
+  /* ---------- Buscar dibujos en la biblioteca ---------- */
+  const SUGGEST = ['mariposa', 'gato', 'caballo', 'búho', 'dragón', 'unicornio', 'navidad', 'flor', 'barco', 'tortuga', 'elefante', 'mandala'];
   (function () { const w = $('suggest'); SUGGEST.forEach((q) => { const b = document.createElement('button'); b.type = 'button'; b.className = 'chip'; b.textContent = q; b.addEventListener('click', () => { $('searchInput').value = q; runSearch(q); }); w.appendChild(b); }); })();
   $('btnSearch').addEventListener('click', () => { openSheet('searchSheet'); if (!$('results').children.length) setTimeout(() => $('searchInput').focus(), 80); });
   $('searchForm').addEventListener('submit', (e) => { e.preventDefault(); const q = $('searchInput').value.trim(); if (q) runSearch(q); });
-  const stripTags = (h) => String(h || '').replace(/<[^>]*>/g, '').replace(/\s+/g, ' ').trim();
-  async function wikiSearch(q) {
-    const base = 'https://commons.wikimedia.org/w/api.php?action=query&format=json&origin=*&generator=search&gsrnamespace=6&gsrlimit=30&prop=imageinfo&iiprop=url|extmetadata&iiurlwidth=960&iiextmetadatafilter=Artist|LicenseShortName&gsrsearch=';
-    let items = [];
-    for (const extra of [' incategory:"Quality images" filemime:image/jpeg', ' filemime:image/jpeg']) {
-      const r = await fetch(base + encodeURIComponent(q + extra)); if (!r.ok) throw new Error('wiki');
-      const j = await r.json(); const pages = Object.values((j.query && j.query.pages) || {}).sort((a, b) => a.index - b.index);
-      items = pages.filter((pg) => pg.imageinfo && pg.imageinfo[0] && pg.imageinfo[0].thumburl).map((pg) => {
-        const ii = pg.imageinfo[0], m = ii.extmetadata || {};
-        return { full: ii.thumburl, thumb: ii.thumburl.replace(/\/\d+px-/, '/330px-'), credit: [stripTags(m.Artist && m.Artist.value), stripTags(m.LicenseShortName && m.LicenseShortName.value), 'Wikimedia Commons'].filter(Boolean).join(' · ') };
-      });
-      if (items.length >= 8) break;
-    }
-    return items;
-  }
-  async function openverseSearch(q) {
-    const r = await fetch('https://api.openverse.org/v1/images/?page_size=20&mature=false&extension=jpg&category=photograph&q=' + encodeURIComponent(q)); if (!r.ok) throw new Error('ov');
-    const j = await r.json();
-    return (j.results || []).filter((x) => x.thumbnail).map((x) => ({ full: x.thumbnail, thumb: x.thumbnail, credit: [x.creator, (x.license || '').toUpperCase() + (x.license_version ? ' ' + x.license_version : ''), 'Openverse'].filter(Boolean).join(' · ') }));
-  }
-  async function runSearch(q) {
-    const msg = $('searchMsg'), res = $('results'); msg.textContent = 'Buscando…'; res.innerHTML = '';
-    const got = await Promise.allSettled([wikiSearch(q), openverseSearch(q)]);
-    const a = got[0].status === 'fulfilled' ? got[0].value : [], b = got[1].status === 'fulfilled' ? got[1].value : [];
-    if (got[0].status === 'rejected' && got[1].status === 'rejected') { msg.textContent = 'No he podido conectar. Comprueba tu conexión. Esta búsqueda no funciona dentro de Claude: usa la versión instalada.'; return; }
-    const all = []; for (let i = 0; i < Math.max(a.length, b.length); i++) { if (a[i]) all.push(a[i]); if (b[i]) all.push(b[i]); }
-    if (!all.length) { msg.textContent = 'No he encontrado fotos para “' + q + '”. Prueba con otra palabra, mejor en inglés si no sale nada.'; return; }
-    msg.textContent = all.length + ' fotos. Toca una para convertirla en dibujo.';
-    all.slice(0, 48).forEach((it) => {
-      const b2 = document.createElement('button'); b2.type = 'button'; b2.className = 'res'; b2.setAttribute('aria-label', 'Usar foto: ' + it.credit);
-      const im = new Image(); im.alt = ''; im.loading = 'lazy'; im.referrerPolicy = 'no-referrer'; im.src = it.thumb; im.onerror = () => b2.remove();
-      const sp = document.createElement('span'); sp.textContent = it.credit; b2.appendChild(im); b2.appendChild(sp);
-      b2.addEventListener('click', async () => {
-        toast('Cargando foto…');
-        try {
-          const full = await loadRemote(it.full);
-          openPhotoSheet(full, it.credit);
-        } catch (err) {
-          try { const full = await loadRemote(it.thumb); openPhotoSheet(full, it.credit); } catch (e2) { toast('Esa foto no se puede usar. Prueba con otra.'); }
-        }
-      });
+  const norm = (t) => String(t).normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+  function runSearch(q) {
+    const msg = $('searchMsg'), res = $('results'); res.innerHTML = '';
+    const words = norm(q).split(/\s+/).filter(Boolean);
+    const stem = (w) => (w.length > 4 ? w.replace(/(es|s)$/, '') : w);
+    const hits = LIB.filter((e) => { const hay = norm(e.n + ' ' + (CAT_NAME[e.c] || '')); return words.every((w) => hay.includes(stem(w))); });
+    const cat = GCATS.find(([k, l]) => words.length === 1 && (norm(l).startsWith(stem(words[0])) || k.startsWith(stem(words[0]))));
+    if (!hits.length && cat) { feed.filter = cat[0]; buildChips(); resetFeed(); closeSheets(); home.scrollTo({ top: 0 }); return; }
+    if (!hits.length) { msg.textContent = 'No tengo “' + q + '”. Prueba con otra palabra o mira las categorías de la galería.'; return; }
+    msg.textContent = hits.length + (hits.length === 1 ? ' dibujo.' : ' dibujos.') + ' Toca uno para colorearlo.';
+    hits.slice(0, 60).forEach((e) => {
+      const b2 = document.createElement('button'); b2.type = 'button'; b2.className = 'res'; b2.setAttribute('aria-label', 'Colorear ' + e.n);
+      const im = new Image(); im.alt = ''; im.loading = 'lazy'; im.src = 'lib/thumb/' + e.i + '.jpg';
+      const sp = document.createElement('span'); sp.textContent = e.n + ' · ' + DIFF_NAME[e.d];
+      b2.appendChild(im); b2.appendChild(sp);
+      b2.addEventListener('click', () => { closeSheets(); openLib(e); });
       res.appendChild(b2);
     });
   }
@@ -337,7 +352,7 @@
         const id = LineArt.toLineData(art); xLines.putImageData(id, 0, 0);
         alpha = new Uint8Array(CW * CH); for (let i = 0; i < alpha.length; i++) alpha[i] = id.data[i * 4 + 3];
         const n = (await allWorks()).length + 1;
-        work = { id: uid(), name: KIND_LABEL[spec.kind] + ' ' + n, kind: spec.kind, created: Date.now() };
+        work = { id: uid(), name: (spec.label || KIND_LABEL[spec.kind]) + ' ' + n, kind: spec.kind, created: Date.now() };
       }
       reg = Regions.build(alpha, CW, CH);
       applySettings(); fitView(); layoutSliders(); syncAll();
@@ -763,7 +778,24 @@
 
   /* ====================== ARRANQUE ====================== */
   document.documentElement.style.setProperty('--cur', st.color);
-  buildChips(); addCards(8); loadMine(); renderSwatches(); setColor(st.color);
+  buildChips(); resetFeed(); loadMine(); renderSwatches(); setColor(st.color);
   if ('serviceWorker' in navigator && /^https?:$/.test(location.protocol) && window.top === window.self) { navigator.serviceWorker.register('sw.js').catch(() => { /* sin modo sin conexión aquí */ }); }
   window.__colorea = { openEditor, st };
+
+  /* Guarda en segundo plano toda la biblioteca para que funcione sin conexión */
+  function warmLibrary() {
+    if (!navigator.onLine || !('caches' in window) || !LIB.length) return;
+    const urls = []; LIB.forEach((e) => { urls.push('lib/thumb/' + e.i + '.jpg'); urls.push('lib/full/' + e.i + '.png'); });
+    let k = 0;
+    caches.open('colorea-lib').then((cache) => {
+      const next = async () => {
+        while (k < urls.length) {
+          const u = urls[k++];
+          try { if (await cache.match(u)) continue; const r = await fetch(u); if (r.ok) await cache.put(u, r); } catch (e) { return; }
+        }
+      };
+      next(); next();
+    });
+  }
+  setTimeout(warmLibrary, 6000);
 })();

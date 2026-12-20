@@ -23,7 +23,7 @@
     <div class="brand"><span class="logo" aria-hidden="true"></span><h1>Colorea</h1></div>
     <div class="home-actions">
       <button class="btn" id="btnUpload" type="button"><svg viewBox="0 0 24 24"><path d="M12 16V4m0 0l-4 4m4-4l4 4M4 16v3a1 1 0 001 1h14a1 1 0 001-1v-3"/></svg><span>Subir dibujo</span></button>
-      <button class="btn" id="btnSearch" type="button"><svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="6.500"/><path d="M16 16l5 5"/></svg><span>Buscar fotos</span></button>
+      <button class="btn" id="btnSearch" type="button"><svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="6.500"/><path d="M16 16l5 5"/></svg><span>Buscar dibujos</span></button>
       <button class="btn" id="btnPhoto" type="button"><svg viewBox="0 0 24 24"><rect x="3" y="6" width="18" height="14" rx="2"/><circle cx="12" cy="13" r="3.5"/><path d="M8 6l1.5-2h5L16 6"/></svg><span>Foto a dibujo</span></button>
     </div>
   </header>
@@ -36,9 +36,11 @@
   <section class="block">
     <div class="block-head">
       <h2>Para colorear</h2>
-      <p class="hint">Se van creando dibujos nuevos mientras bajas</p>
+      <p class="hint">Dibujos guardados y otros que se crean mientras bajas</p>
     </div>
-    <nav class="chips" id="chips" aria-label="Tipo de dibujo"></nav>
+    <nav class="chips" id="chips" aria-label="Categoría"></nav>
+    <div class="filters"><nav class="chips" id="chipsD" aria-label="Dificultad"></nav><nav class="chips" id="chipsS" aria-label="Estilo"></nav></div>
+    <p class="hint feed-empty" id="feedEmpty" hidden>No hay dibujos con esa mezcla. Prueba con otra dificultad o estilo.</p>
     <div class="grid" id="grid"></div>
     <div id="sentinel" class="sentinel"><span class="dots"><i></i><i></i><i></i></span></div>
   </section>
@@ -128,14 +130,14 @@
   <div class="body" id="paletteList"></div>
 </section>
 
-<section class="sheet search" id="searchSheet" role="dialog" aria-label="Buscar fotos" hidden>
+<section class="sheet search" id="searchSheet" role="dialog" aria-label="Buscar dibujos" hidden>
   <header>
-    <form id="searchForm" class="searchbar"><input id="searchInput" type="search" placeholder="Busca: gato, mariposa, faro…" autocomplete="off" enterkeyhint="search" aria-label="Qué foto buscas"><button class="btn primary" type="submit">Buscar</button></form>
+    <form id="searchForm" class="searchbar"><input id="searchInput" type="search" placeholder="Busca: mariposa, gato, bosque…" autocomplete="off" enterkeyhint="search" aria-label="Qué dibujo buscas"><button class="btn primary" type="submit">Buscar</button></form>
     <button class="icon" data-close type="button" aria-label="Cerrar"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
   </header>
   <div class="suggest" id="suggest"></div>
   <div class="body">
-    <p class="hint" id="searchMsg">Fotos con licencia abierta de Wikimedia Commons y Openverse. Se convierten en dibujo para colorear.</p>
+    <p class="hint" id="searchMsg">Dibujos de líneas limpias, guardados en la app: funcionan sin conexión.</p>
     <div class="results" id="results"></div>
   </div>
 </section>
@@ -168,6 +170,7 @@
 
 <script src="js/lineart.js"></script>
 <script src="js/brushes.js"></script>
+<script src="js/library.js"></script>
 <script src="js/app.js"></script>
 </body>
 </html>

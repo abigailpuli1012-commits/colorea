@@ -9,3 +9,8 @@ Funciona sin conexión una vez abierta (la búsqueda de fotos sí necesita inter
 3. Abre Colorea desde el icono: queda como una app normal y funciona sin internet.
 
 Al publicar cambios, sube el número de `CACHE` en `sw.js` para que los dispositivos se actualicen.
+
+## Biblioteca de dibujos
+Unos 300 dibujos de líneas limpias en `lib/`, organizados por categoría, dificultad (fácil, media, difícil) y estilo (infantil, adulto),
+más mandalas y escenas que se generan solos. Los dibujos proceden de [Openclipart](https://openclipart.org) (dominio público, CC0).
+La app los guarda en segundo plano la primera vez que se abre con internet, y luego funcionan sin conexión.
