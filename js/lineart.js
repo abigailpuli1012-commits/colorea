@@ -47,21 +47,26 @@
     fs(ctx);
   }
 
-  function mandala(ctx, r) {
+  /* lv: 1 = fácil (pocas capas grandes), 2 = media, 3 = difícil (muchas capas finas y detalle) */
+  function mandala(ctx, r, lv) {
+    lv = lv || 2;
     const cx = DW / 2, cy = DH / 2;
-    const n = r.pick([8, 10, 12, 12, 16]);
+    const n = lv === 1 ? r.pick([6, 8, 8]) : lv === 3 ? r.pick([16, 20, 24, 24]) : r.pick([8, 10, 12, 12, 16]);
     const step = (Math.PI * 2) / n;
     let R = 425;
+    if (lv === 1) ctx.lineWidth = 4.6; else if (lv === 3) ctx.lineWidth = 2.6;
+    const minR = lv === 1 ? 190 : lv === 3 ? 80 : 120;
+    const thMin = lv === 1 ? 85 : lv === 3 ? 26 : 52, thMax = lv === 1 ? 125 : lv === 3 ? 50 : 96;
     // borde exterior
     circle(ctx, cx, cy, R + 16);
-    circle(ctx, cx, cy, R + 4);
-    const types = ['petal', 'scallop', 'dots', 'tri', 'leaf', 'ring'];
+    if (lv !== 1) circle(ctx, cx, cy, R + 4);
+    const types = lv === 1 ? ['petal', 'scallop', 'dots', 'tri', 'ring'] : ['petal', 'scallop', 'dots', 'tri', 'leaf', 'ring'];
     let last = '';
     let rad = R;
-    while (rad > 120) {
+    while (rad > minR) {
       let t; do { t = r.pick(types); } while (t === last);
       last = t;
-      const th = Math.min(rad - 100, r.f(52, 96));
+      const th = Math.min(rad - (minR - 20), r.f(thMin, thMax));
       const r1 = rad, r0 = rad - th, mid = (r0 + r1) / 2;
       const s = Math.sin(Math.PI / n);
       ctx.save(); ctx.translate(cx, cy);
@@ -70,16 +75,19 @@
         for (let j = 0; j < n; j++) {
           ctx.save(); ctx.rotate(j * step);
           petal(ctx, r0, r1, Math.max(14, mid * s * wide));
-          petal(ctx, r0 + th * 0.2, r1 - th * 0.2, Math.max(7, mid * s * wide * 0.42));
+          if (lv !== 1) petal(ctx, r0 + th * 0.2, r1 - th * 0.2, Math.max(7, mid * s * wide * 0.42));
+          if (lv === 3) petal(ctx, r0 + th * 0.4, r1 - th * 0.4, Math.max(4, mid * s * wide * 0.16));
           if (t === 'leaf') { ctx.beginPath(); ctx.moveTo(r0 + th * 0.2, 0); ctx.lineTo(r1 - th * 0.22, 0); ctx.stroke(); }
           ctx.restore();
         }
       } else if (t === 'scallop') {
         const rr = Math.max(10, mid * s * 0.98);
+        const cr = Math.max(rr * 0.5, Math.min(mid, r1 - rr)); // que no se salga del dibujo
         for (let j = 0; j < n; j++) {
-          const [x, y] = P(0, 0, j * step, mid);
+          const [x, y] = P(0, 0, j * step, cr);
           circle(ctx, x, y, rr);
-          circle(ctx, x, y, rr * 0.45);
+          if (lv !== 1) circle(ctx, x, y, rr * 0.45);
+          if (lv === 3) circle(ctx, x, y, rr * 0.18);
         }
       } else if (t === 'dots') {
         circle(ctx, 0, 0, r1);
@@ -88,7 +96,8 @@
         for (let j = 0; j < n; j++) {
           const [x, y] = P(0, 0, (j + 0.5) * step, mid);
           circle(ctx, x, y, rr);
-          circle(ctx, x, y, rr * 0.4);
+          if (lv !== 1) circle(ctx, x, y, rr * 0.4);
+          if (lv === 3) circle(ctx, x, y, rr * 0.15);
         }
       } else if (t === 'tri') {
         for (let j = 0; j < n; j++) {
@@ -96,13 +105,26 @@
           const A = P(0, 0, a - step * 0.5, r0), B = P(0, 0, a + step * 0.5, r0), C = P(0, 0, a, r1);
           ctx.beginPath(); ctx.moveTo(A[0], A[1]); ctx.lineTo(B[0], B[1]); ctx.lineTo(C[0], C[1]); ctx.closePath(); fs(ctx);
           const A2 = P(0, 0, a - step * 0.2, r0 + th * 0.18), B2 = P(0, 0, a + step * 0.2, r0 + th * 0.18), C2 = P(0, 0, a, r1 - th * 0.28);
-          ctx.beginPath(); ctx.moveTo(A2[0], A2[1]); ctx.lineTo(B2[0], B2[1]); ctx.lineTo(C2[0], C2[1]); ctx.closePath(); fs(ctx);
+          if (lv !== 1) { ctx.beginPath(); ctx.moveTo(A2[0], A2[1]); ctx.lineTo(B2[0], B2[1]); ctx.lineTo(C2[0], C2[1]); ctx.closePath(); fs(ctx); }
+          if (lv === 3) {
+            const [dx, dy] = P(0, 0, a + step * 0.5, r0 + th * 0.35);
+            circle(ctx, dx, dy, Math.max(3, th * 0.1));
+          }
         }
       } else { // ring
         circle(ctx, 0, 0, r1);
         circle(ctx, 0, 0, r0);
-        circle(ctx, 0, 0, (r0 + r1) / 2 + th * 0.18, true);
-        circle(ctx, 0, 0, (r0 + r1) / 2 - th * 0.18, true);
+        if (lv !== 1) {
+          circle(ctx, 0, 0, (r0 + r1) / 2 + th * 0.18, true);
+          circle(ctx, 0, 0, (r0 + r1) / 2 - th * 0.18, true);
+        }
+        if (lv === 3) {
+          const m = n * 2;
+          for (let j = 0; j < m; j++) {
+            const a = (j / m) * Math.PI * 2, A = P(0, 0, a, r0), B = P(0, 0, a, r1);
+            ctx.beginPath(); ctx.moveTo(A[0], A[1]); ctx.lineTo(B[0], B[1]); ctx.stroke();
+          }
+        }
       }
       ctx.restore();
       rad = r0 - 6;
@@ -112,11 +134,12 @@
     circle(ctx, 0, 0, rad + 8);
     for (let j = 0; j < n; j++) {
       ctx.save(); ctx.rotate(j * step);
-      petal(ctx, 16, rad - 6, Math.max(12, rad * s0(n) * 0.8));
+      petal(ctx, 16, rad - 6, Math.max(lv === 3 ? 6 : 12, rad * s0(n) * 0.8));
+      if (lv === 3) petal(ctx, 30, rad - 20, Math.max(3, rad * s0(n) * 0.3));
       ctx.restore();
     }
     circle(ctx, 0, 0, 34);
-    circle(ctx, 0, 0, 16);
+    if (lv !== 1) circle(ctx, 0, 0, 16);
     ctx.restore();
   }
   function s0(n) { return Math.sin(Math.PI / n); }
@@ -505,13 +528,16 @@
 
   /* ---------- API ---------- */
   const KINDS = {
-    mandala: { label: 'Mandalas', fn: mandala },
+    mandala1: { label: 'Mandala fácil', fn: (c, r) => mandala(c, r, 1) },
+    mandala2: { label: 'Mandala media', fn: (c, r) => mandala(c, r, 2) },
+    mandala3: { label: 'Mandala difícil', fn: (c, r) => mandala(c, r, 3) },
+    mandala: { label: 'Mandala media', fn: (c, r) => mandala(c, r, 2) },
     garden: { label: 'Jardín', fn: garden },
     stained: { label: 'Vidrieras', fn: stained },
     town: { label: 'Pueblos', fn: town },
     landscape: { label: 'Paisajes', fn: landscape }
   };
-  const ORDER = ['mandala', 'garden', 'stained', 'town', 'landscape'];
+  const ORDER = ['mandala1', 'mandala2', 'mandala3', 'garden', 'stained', 'town', 'landscape'];
 
   function generate(kind, seed, w) {
     const k = KINDS[kind] || KINDS.mandala;

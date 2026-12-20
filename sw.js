@@ -1,6 +1,6 @@
 /* Colorea: guarda todo para que funcione sin internet.
    Cambia el número de versión cuando publiques cambios para que se actualice. */
-const CACHE = 'colorea-v2';
+const CACHE = 'colorea-v3';
 const FILES = ['./', 'index.html', 'style.css', 'js/lineart.js', 'js/brushes.js', 'js/app.js', 'manifest.webmanifest', 'icon-192.png', 'icon-512.png'];
 
 self.addEventListener('install', (e) => {
