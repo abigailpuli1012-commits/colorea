@@ -2,7 +2,7 @@
 (function () {
   'use strict';
   const $ = (id) => document.getElementById(id);
-  const VERSION = 'v8';
+  const VERSION = 'v9';
   // En iPad/iPhone el lienzo es más pequeño (menos memoria y menos tirones); en ordenador, a máxima calidad.
   const IOS = /iPad|iPhone|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1) || /[?&]ios=1/.test(location.search);
   const DW = LineArt.DW, DH = LineArt.DH, S = IOS ? 1.5 : 2, CW = Math.round(DW * S), CH = Math.round(DH * S);
@@ -561,40 +561,16 @@
     if (!st.recents.length && brushCat === 'recientes') brushCat = 'pintura';
     openSheet('brushSheet'); renderBrushes();
   }
-  /* Las vistas previas se guardan y se pintan solo cuando la fila se ve en pantalla. */
-  const prevCache = new Map(); let prevQueue = [], prevBusy = false, brushTok = 0, brushObs = null;
-  function paintPreview(cv, kind, key, tok) {
-    const id = kind + '|' + key + '|' + previewColor(), hit = prevCache.get(id);
-    if (hit) { cv.getContext('2d').drawImage(hit, 0, 0); return; }
-    prevQueue.push({ cv, kind, key, id, tok });
-  }
-  function pumpPreviews() {
-    if (prevBusy) return; prevBusy = true;
-    const step = () => {
-      const t0 = performance.now();
-      while (prevQueue.length && performance.now() - t0 < 8) {
-        const it = prevQueue.shift(); if (it.tok !== brushTok) continue;
-        let c = prevCache.get(it.id);
-        if (!c) {
-          c = document.createElement('canvas'); c.width = it.cv.width; c.height = it.cv.height;
-          try { if (it.kind === 'tip') Brushes.tip(c, it.key, previewColor(), 20); else Brushes.preview(c, it.key, previewColor(), 26); } catch (err) { /* sin vista previa */ }
-          if (prevCache.size > 400) prevCache.clear();
-          prevCache.set(it.id, c);
-        }
-        it.cv.getContext('2d').drawImage(c, 0, 0);
-      }
-      if (prevQueue.length) requestAnimationFrame(step); else prevBusy = false;
-    };
-    requestAnimationFrame(step);
-  }
+  /* Las vistas previas son imágenes ya hechas (lib/brush): abrir el menú no dibuja nada, solo las muestra. */
+  const brushImg = (src, cls) => { const i = new Image(); i.className = cls; i.alt = ''; i.decoding = 'async'; i.loading = 'lazy'; i.draggable = false; i.setAttribute('aria-hidden', 'true'); i.src = src; i.addEventListener('error', () => { i.style.visibility = 'hidden'; }); return i; };
   const byName = (a, b) => a.name.localeCompare(b.name, 'es');
-  function brushRow(b, tok) {
+  function brushRow(b) {
     const row = document.createElement('div'); row.className = 'brush-item'; row.setAttribute('role', 'button'); row.tabIndex = 0; row.setAttribute('aria-pressed', String(b.key === st.brushKey && tool !== 'erase'));
     const box = document.createElement('span'); box.className = 'tipbox';
-    const tcv = document.createElement('canvas'); tcv.width = 96; tcv.height = 96; tcv.className = 'tip'; tcv.setAttribute('aria-hidden', 'true'); box.appendChild(tcv);
+    box.appendChild(brushImg('lib/brush/' + b.key + '-t.png', 'tip'));
     if (b.isNew && !st.newGone) { const n = document.createElement('i'); n.className = 'newtag'; n.textContent = 'Nuevo'; box.appendChild(n); }
     const name = document.createElement('b'); name.textContent = b.name;
-    const cv = document.createElement('canvas'); cv.width = 300; cv.height = 80; cv.className = 'prev'; cv.setAttribute('aria-hidden', 'true');
+    const cv = brushImg('lib/brush/' + b.key + '.png', 'prev');
     const star = document.createElement('button'); star.type = 'button'; star.className = 'star'; star.setAttribute('aria-label', 'Favorito'); star.setAttribute('aria-pressed', String(st.favs.includes(b.key)));
     star.innerHTML = '<svg viewBox="0 0 24 24"><path d="M12 3l2.700 5.600 6.100.8-4.500 4.200 1.200 6L12 16.700 6.500 19.600l1.200-6L3.200 9.400l6.100-.8z"/></svg>';
     star.addEventListener('click', (e) => {
@@ -604,7 +580,6 @@
     const pick = () => { st.brushKey = b.key; st.recents = [b.key].concat(st.recents.filter((k) => k !== b.key)).slice(0, 6); saveSettings(); setTool('brush'); closeSheets(); };
     row.addEventListener('click', pick); row.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); pick(); } });
     row.appendChild(box); row.appendChild(name); row.appendChild(cv); row.appendChild(star);
-    row._paint = () => { paintPreview(tcv, 'tip', b.key, tok); paintPreview(cv, 'prev', b.key, tok); pumpPreviews(); };
     return row;
   }
   function brushSection(label, id, action) {
@@ -626,7 +601,6 @@
     wrap.scrollTo({ top, behavior: smooth ? 'smooth' : 'auto' });
   }
   function renderBrushes() {
-    const tok = ++brushTok; prevQueue = []; if (brushObs) { brushObs.disconnect(); brushObs = null; }
     const q = $('brushSearch').value.trim().toLowerCase(), wrap = $('brushList'), all = Brushes.LIST;
     const showNew = !st.newGone && all.some((b) => b.isNew);
     if (brushCat === 'nuevo' && !showNew) brushCat = 'pintura';
@@ -646,7 +620,7 @@
     });
     wrap.innerHTML = ''; wrap.scrollTop = 0;
     const rows = [];
-    const add = (b) => { const r = brushRow(b, tok); rows.push(r); wrap.appendChild(r); };
+    const add = (b) => { const r = brushRow(b); rows.push(r); wrap.appendChild(r); };
     if (q) {
       all.filter((b) => b.name.toLowerCase().includes(q)).sort(byName).forEach(add);
       if (!rows.length) wrap.appendChild(brushEmpty('Nada con ese nombre', 'Prueba con otra palabra: carbón, pelo, madera…'));
@@ -669,10 +643,6 @@
     }
     markTabs();
     if (!q && !isBView(brushCat)) requestAnimationFrame(() => scrollToSec(brushCat, false));
-    if ('IntersectionObserver' in window) {
-      brushObs = new IntersectionObserver((es) => { es.forEach((e) => { if (e.isIntersecting) { brushObs && brushObs.unobserve(e.target); e.target._paint && e.target._paint(); } }); }, { root: wrap, rootMargin: '160px' });
-      rows.forEach((r) => brushObs.observe(r));
-    } else rows.forEach((r) => r._paint());
   }
   // el pestañero sigue a lo que se ve al desplazar la lista
   (function () {
@@ -762,7 +732,7 @@
     if (direct && preC.width !== CW) { preC.width = CW; preC.height = CH; }
     if (direct) { xPre.globalCompositeOperation = 'copy'; xPre.drawImage(cColor, 0, 0); xPre.globalCompositeOperation = 'source-over'; }
     else cStroke.style.opacity = String(op);
-    stroke = new Brushes.Stroke(o); stroke.begin(pt.x, pt.y, p);
+    lagEma = 0; stroke = new Brushes.Stroke(o); stroke.begin(pt.x, pt.y, p);
     smooth = { x: pt.x, y: pt.y }; strokePointer = e ? e.pointerId : null;
     mode = 'stroke';
   }
@@ -788,6 +758,7 @@
     if (bb) { const b = bbClamp(bb); if (direct) restore(grab(preC, b)); else xStroke.clearRect(b.x, b.y, b.w, b.h); }
     cStroke.style.opacity = '1';
   }
+  let lagEma = 0;
   function feedStroke(e) {
     const t0 = performance.now();
     const list = (e.getCoalescedEvents && e.getCoalescedEvents()) || [];
@@ -797,7 +768,13 @@
       if (ev.pointerType === 'pen') stroke.move(pt.x, pt.y, p);
       else { smooth.x += (pt.x - smooth.x) * 0.6; smooth.y += (pt.y - smooth.y) * 0.6; stroke.move(smooth.x, smooth.y, p); }
     });
-    dbg.avg = dbg.avg * 0.9 + (performance.now() - t0) * 0.1;
+    const cost = performance.now() - t0;
+    dbg.avg = dbg.avg * 0.9 + cost * 0.1;
+    // si la tablet va justa, las pinceladas se separan un poco para no atascarse; si va sobrada, vuelven a su sitio
+    lagEma = lagEma * 0.8 + cost * 0.2;
+    if (lagEma > 9) stroke.stepMul = Math.min(4, stroke.stepMul * 1.12);
+    else if (lagEma < 3.5 && stroke.stepMul > 1) stroke.stepMul = Math.max(1, stroke.stepMul / 1.05);
+    dbg.step = stroke.stepMul;
   }
 
   function doFill(pt) {
@@ -902,6 +879,8 @@
     } else if (wasMode === 'pinch' && touches().length < 2) { mode = 'ignore'; pinch = null; }
   }
   viewport.addEventListener('pointerup', onUp); viewport.addEventListener('pointercancel', onUp);
+  // si el sistema le quita el lápiz al lienzo sin avisar (pasa con trazos muy rápidos), el trazo se cierra bien en vez de quedarse colgado
+  viewport.addEventListener('lostpointercapture', (e) => { if (pointers.has(e.pointerId)) { note('captura perdida: cierro trazo'); onUp(e); } });
   viewport.addEventListener('contextmenu', (e) => e.preventDefault());
   viewport.addEventListener('wheel', (e) => {
     e.preventDefault();
@@ -940,7 +919,7 @@
     const loop = () => { const n = performance.now(); dbg.gap = Math.max(n - lastF, dbg.gap * 0.985); lastF = n; hudRaf = requestAnimationFrame(loop); }; loop();
     hudT = setInterval(() => {
       $('hud').textContent = 'Colorea ' + VERSION + ' · ' + (IOS ? 'iPad' : 'ordenador') + ' · lienzo ' + CW + '×' + CH + ' · pantalla x' + (window.devicePixelRatio || 1) + '\n' +
-        'lápiz ' + dbg.pen + ' · dedo ' + dbg.touch + ' · ratón ' + dbg.mouse + ' · trazo ' + dbg.avg.toFixed(1) + ' ms/evento · mayor parada ' + Math.round(dbg.gap) + ' ms\n' +
+        'lápiz ' + dbg.pen + ' · dedo ' + dbg.touch + ' · ratón ' + dbg.mouse + ' · trazo ' + dbg.avg.toFixed(1) + ' ms/evento · mayor parada ' + Math.round(dbg.gap) + ' ms · separación x' + (dbg.step || 1).toFixed(1) + '\n' +
         'ajustes: solo lápiz=' + (st.pen ? 'sí' : 'no') + ' · recorte=' + st.clip + '\n' + dbg.log.join('\n');
     }, 400);
   }
@@ -960,7 +939,8 @@
   /* Guarda en segundo plano toda la biblioteca para que funcione sin conexión */
   function warmLibrary() {
     if (!navigator.onLine || !('caches' in window) || !LIB.length) return;
-    const urls = []; LIB.forEach((e) => { urls.push('lib/thumb/' + e.i + '.jpg'); urls.push('lib/full/' + e.i + '.png'); });
+    const urls = []; Brushes.LIST.forEach((b) => { urls.push('lib/brush/' + b.key + '.png'); urls.push('lib/brush/' + b.key + '-t.png'); });
+    LIB.forEach((e) => { urls.push('lib/thumb/' + e.i + '.jpg'); urls.push('lib/full/' + e.i + '.png'); });
     let k = 0;
     caches.open('colorea-lib').then(async (cache) => {
       while (k < urls.length) {

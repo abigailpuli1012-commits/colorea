@@ -133,9 +133,9 @@ svg { width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-width:
 .brush-item { display: flex; align-items: center; gap: 10px; width: 100%; padding: 8px 10px; border-radius: 14px; text-align: left; }
 .brush-item[aria-pressed="true"] { background: var(--surface); outline: 1px solid var(--accent); }
 .brush-item b { font-size: 14px; font-weight: 600; flex: 1; min-width: 0; }
-.brush-item canvas.prev { width: 150px; height: 40px; border-radius: 8px; background: #2a1720; flex: none; }
+.brush-item .prev { width: 150px; height: 40px; border-radius: 8px; background: #2a1720; flex: none; }
 .tipbox { position: relative; width: 48px; height: 48px; flex: none; }
-.tipbox canvas.tip { width: 48px; height: 48px; border-radius: 12px; background: #2a1720; display: block; }
+.tipbox .tip { width: 48px; height: 48px; border-radius: 12px; background: #2a1720; display: block; }
 .newtag { position: absolute; left: 50%; bottom: -5px; transform: translateX(-50%); font-style: normal; font-size: 9px; font-weight: 700; letter-spacing: .04em; padding: 2px 6px; border-radius: 999px; background: var(--accent); color: var(--on-accent); }
 .bsec { display: flex; align-items: center; justify-content: space-between; margin: 18px 4px 6px; font-size: 12px; font-weight: 600; letter-spacing: .09em; text-transform: uppercase; color: var(--accent); }
 .bsec:first-child { margin-top: 8px; }
@@ -177,7 +177,7 @@ svg { width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-width:
 @media (max-width: 640px) {
   .toolbar { top: 64px; bottom: 140px; }
   .sw-c { width: 34px; height: 34px; }
-  .brush-item canvas.prev { width: 96px; }
+  .brush-item .prev { width: 96px; }
   #brushCats { width: 82px; }
 }
 

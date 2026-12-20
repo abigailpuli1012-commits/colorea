@@ -27,3 +27,10 @@ La lista es continua: tocas una sección y baja hasta ella; la sección resaltad
 - Se guarda con más calma (6 s sin pintar) y nunca mientras se pinta; la biblioteca se descarga en segundo plano solo cuando estás en la galería.
 - La app ahora baja siempre la versión más nueva si hay internet y usa la guardada si no hay (o si la conexión va muy lenta). La versión se ve junto al título.
 - Ajustes → Información → «Datos técnicos en pantalla» enseña qué detecta la tablet (lápiz, dedo, toques) y cuánto tarda cada trazo. En la galería, tocar 5 veces la versión también lo activa.
+
+## Versión 9 (rapidez en iPad)
+
+- Las vistas previas del menú de pinceles son imágenes ya hechas (`lib/brush/`): abrir el menú no dibuja nada.
+- Los pinceles de sello idéntico (pluma, tinta, rotulador, aerógrafo, pincel, círculo, cuadrado…) guardan su sello y lo estampan: unas 8 veces menos trabajo por trazo. El recorte a la zona de color se hace una vez por movimiento y no en cada sello.
+- Si la tablet va justa, las pinceladas se separan un poco solas hasta que se recupera (nunca se atasca el lápiz); un salto enorme entre dos puntos ya no cuesta cientos de sellos de golpe.
+- Si el sistema le quita el lápiz al lienzo en un trazo rápido, el trazo se cierra bien.

@@ -642,6 +642,23 @@
     if (scratch.width < w || scratch.height < h) { scratch.width = Math.max(scratch.width, w); scratch.height = Math.max(scratch.height, h); }
   }
 
+  /* Un pincel es "cacheable" si cada sello sale idéntico (sin azar y sin depender del ángulo ni de la posición):
+     entonces se dibuja una vez y se estampa la imagen, que es mucho más rápido que repetir el degradado en cada sello. */
+  function isCacheable(key) {
+    const D = DEFS[key]; if (D._same !== undefined) return D._same;
+    if (D.begin || D.smudge) return (D._same = false);
+    let same = false;
+    try {
+      const mk = () => { const c = document.createElement('canvas'); c.width = c.height = 200; return c; };
+      const a = mk(), z = mk(), ca = a.getContext('2d'), cz = z.getContext('2d');
+      D.draw(ca, 100.3, 100.7, 40, 0.8, [200, 80, 60], { ang: 0, ox: 0, oy: 0 });
+      D.draw(cz, 100.3, 100.7, 40, 0.8, [200, 80, 60], { ang: 1.1, ox: 37, oy: 91 });
+      const da = ca.getImageData(0, 0, 200, 200).data, dz = cz.getImageData(0, 0, 200, 200).data;
+      same = true; for (let i = 0; i < da.length; i++) if (da[i] !== dz[i]) { same = false; break; }
+    } catch (e) { same = false; }
+    return (D._same = same);
+  }
+
   class Stroke {
     /* opts: key,color,size,target,op,alpha,mask(canvas|null),reg,regionMode('auto'|'adv'|null),label,W,H */
     constructor(o) {
@@ -653,6 +670,37 @@
       this.st = { ang: 0 };
       this.carry = 0; this.started = false; this.bb = null;
       this.minStep = o.minStep || 0.7; // en tablet se separan un poco más las pinceladas: menos trabajo, mismo aspecto
+      this.stepMul = 1; // la app lo sube si la tablet va justa, para que nunca se atasque
+      this.same = isCacheable(o.key); this.sc = new Map(); this.scPx = 0; this.hit = 0; this.miss = 0; this.dirty = null;
+    }
+    // sello ya dibujado para este tamaño, flujo y posición (a cuartos de píxel, así los bordes salen igual de nítidos)
+    cached(d, f, x, y) {
+      const D = this.def, dq = d < 12 ? Math.round(d * 4) / 4 : Math.round(d * 2) / 2, fq = Math.round(f * 24) / 24, Q = dq < 20 ? 4 : 2;
+      let ix = Math.floor(x), iy = Math.floor(y), qx = Math.round((x - ix) * Q), qy = Math.round((y - iy) * Q);
+      if (qx === Q) { qx = 0; ix++; } if (qy === Q) { qy = 0; iy++; }
+      const k = dq + '|' + fq + '|' + qx + '|' + qy;
+      let e = this.sc.get(k);
+      if (e) this.hit++;
+      else {
+        this.miss++;
+        const m = Math.ceil(dq * D.margin) + 4, w = m * 2, c = document.createElement('canvas'); c.width = c.height = w;
+        const cx = c.getContext('2d'); D.draw(cx, m + qx / Q, m + qy / Q, dq, fq, this.rgb, { ang: 0, ox: 0, oy: 0 });
+        this.scPx += w * w; if (this.scPx > 6e6) { this.sc.clear(); this.scPx = w * w; }
+        e = { c, m }; this.sc.set(k, e);
+      }
+      return { c: e.c, dx: ix - e.m, dy: iy - e.m };
+    }
+    // recorta lo pintado a la zona de color de una sola vez (la máscara es de todo o nada, así que repetirlo no daña nada)
+    flush() {
+      const dr = this.dirty; if (!dr) return; this.dirty = null;
+      const mk = this.mask; if (!mk) return;
+      const sx = Math.max(0, dr.x0), sy = Math.max(0, dr.y0), ex = Math.min(mk.width, dr.x1), ey = Math.min(mk.height, dr.y1);
+      if (ex <= sx || ey <= sy) return;
+      const t = this.t;
+      t.save(); t.beginPath(); t.rect(sx, sy, ex - sx, ey - sy); t.clip();
+      t.globalAlpha = 1; t.globalCompositeOperation = 'destination-in';
+      t.drawImage(mk, sx, sy, ex - sx, ey - sy, sx, sy, ex - sx, ey - sy);
+      t.restore();
     }
     note(x0, y0, w, h) {
       const b = this.bb;
@@ -667,31 +715,51 @@
       if (this.def.smudge) this.initSmudge(x, y, p);
       else this.stamp(x, y, p);
       this.carry = this.diam(p) * this.def.spacing;
+      this.flush();
     }
     move(x, y, p) {
       if (!this.started) return this.begin(x, y, p);
       const dx = x - this.lx, dy = y - this.ly, dist = Math.hypot(dx, dy);
       if (dist < 0.05) return;
       this.st.ang = Math.atan2(dy, dx);
+      // un salto muy largo entre dos eventos (tablet atascada) no puede costar cientos de sellos de golpe
+      const g = Math.max(1, dist / (220 * Math.max(this.minStep, this.diam(this.lp) * this.def.spacing) * this.stepMul));
       let s = this.carry;
       while (s <= dist) {
         const t = s / dist, pp = this.lp + (p - this.lp) * t;
         this.stamp(this.lx + dx * t, this.ly + dy * t, pp);
-        s += Math.max(this.minStep, this.diam(pp) * this.def.spacing);
+        s += Math.max(this.minStep, this.diam(pp) * this.def.spacing) * this.stepMul * g;
       }
       this.carry = s - dist; this.lx = x; this.ly = y; this.lp = p;
+      this.flush();
     }
     stamp(x, y, p) {
       const D = this.def, d = this.diam(p);
       if (D.smudge) return this.smudgeStamp(x, y, d);
       const f = Math.min(1, D.flow * (D.pFlow ? 0.35 + 0.65 * p : 1));
       const m = Math.ceil(d * D.margin) + 4, w = m * 2, x0 = Math.floor(x - m), y0 = Math.floor(y - m);
+      // si casi nunca se repite el mismo sello (la presión cambia sin parar), guardar sellos sale más caro que dibujarlos
+      if (this.same && this.hit + this.miss > 50 && this.miss > (this.hit + this.miss) * 0.5) this.same = false;
+      const cs = this.same ? this.cached(d, f, x, y) : null;
+      if (cs && !D.grain && this.o.regionMode !== 'adv') {
+        // vía rápida: un solo dibujo por sello; el recorte a la zona se hace después, una vez por movimiento
+        const px = cs.dx, py = cs.dy, t = this.t, cw = cs.c.width;
+        t.globalAlpha = this.alpha; t.globalCompositeOperation = this.op;
+        t.drawImage(cs.c, px, py);
+        t.globalAlpha = 1; t.globalCompositeOperation = 'source-over';
+        const bx0 = px - 1, by0 = py - 1, bx1 = px + cw + 1, by1 = py + cw + 1;
+        this.note(bx0, by0, bx1 - bx0, by1 - by0);
+        const dr = this.dirty;
+        if (!dr) this.dirty = { x0: bx0, y0: by0, x1: bx1, y1: by1 };
+        else { if (bx0 < dr.x0) dr.x0 = bx0; if (by0 < dr.y0) dr.y0 = by0; if (bx1 > dr.x1) dr.x1 = bx1; if (by1 > dr.y1) dr.y1 = by1; }
+        return;
+      }
       ensureScratch(w, w);
       sctx.setTransform(1, 0, 0, 1, 0, 0);
       sctx.globalCompositeOperation = 'source-over'; sctx.globalAlpha = 1;
       sctx.clearRect(0, 0, w, w);
       this.st.ox = x0; this.st.oy = y0;
-      D.draw(sctx, x - x0, y - y0, d, f, this.rgb, this.st);
+      if (cs) sctx.drawImage(cs.c, cs.dx - x0, cs.dy - y0); else D.draw(sctx, x - x0, y - y0, d, f, this.rgb, this.st);
       if (D.grain) {
         sctx.globalCompositeOperation = 'destination-in';
         sctx.setTransform(1, 0, 0, 1, -x0, -y0);
